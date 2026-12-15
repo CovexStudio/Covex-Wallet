@@ -8,10 +8,11 @@
 <p align="center">The key stays on the device.</p>
 
 <p align="center">
+  
   <a href="https://wallet.covex.studio">Open the wallet</a>
-  ·
+  
   <a href="https://github.com/CovexStudio/Covex">Covex</a>
-  ·
+  
   <a href="https://github.com/CovexStudio/covex-recovery">Recovery</a>
 </p>
 
