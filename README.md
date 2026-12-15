@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/hero-narrow.png">
-    <img src="assets/readme/hero.png" alt="Covex Wallet. The key stays on the device." width="1050">
+    <img src="assets/readme/hero.png" alt="Covex. The key stays on the device." width="1050">
   </picture>
 </p>
 
@@ -49,8 +49,8 @@ This tree is the wallet slice of [Covex](https://github.com/CovexStudio/Covex), 
 | `frontend/src/wallet/core/` | Mnemonic, derivation, encrypted keyring, send and covenant spend. |
 | `frontend/src/wallet/ext/` | Session keyring, vault roster, the messages the page is allowed to send. |
 | `frontend/src/wallet/hosted/` | The protocol between covex.studio and wallet.covex.studio. |
-| `frontend/src/lib/` | The few shared helpers those files import: public Kaspa API base, address codec, witness readout. |
-| `server/` | Optional licensing service for a paid deploy tier. Stripe secrets come from the environment. None are in git. |
+| `frontend/src/lib/` | The helpers those files import: the sighash, the covenant redeemer, the public Kaspa API, the address codec, and the return path back to the page. |
+| `server/` | Optional licensing service for a paid deploy tier. The license format is `src/core/entitlement.js`. Stripe secrets come from the environment. None are in git. |
 
 `wallet/web/app.js` imports `../../frontend/src/wallet/...` on purpose. Build it from the full Covex tree so those paths and the frontend toolchain resolve:
 
@@ -62,6 +62,10 @@ npm run build:webwallet
 ```
 
 The built site is `wallet/web/dist/`. It is a build artifact. It is not committed.
+
+## Why JavaScript
+
+The key stays in the browser, so the signer is JavaScript. The hosted page and the extension run the same files. Production code under `frontend/src/wallet/` does not import Kaspa wasm. The Rust that grades those transactions is in [Covex](https://github.com/CovexStudio/Covex): `backend/src/wallet_send_fixture.rs`, `wallet_covenant_fixture.rs`, and `wallet_deploy_fixture.rs` run Kaspa's script engine on what this library builds. The engine does not hold the key.
 
 ## What the wallet refuses
 
