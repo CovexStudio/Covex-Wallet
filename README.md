@@ -5,6 +5,8 @@
   </picture>
 </p>
 
+<p align="center">The key stays on the device.</p>
+
 <p align="center">
   <a href="https://wallet.covex.studio">Open the wallet</a>
   ·
@@ -13,7 +15,7 @@
   <a href="https://github.com/CovexStudio/covex-recovery">Recovery</a>
 </p>
 
-The key stays on the device. Sign a send, or the spend a Covex page asks for, from the hosted wallet or the extension. The seed is not sent to Covex.
+Sign a send, or the spend a Covex page asks for, from the hosted wallet or the extension. The seed is not sent to Covex.
 
 <p align="center">
   <picture>
