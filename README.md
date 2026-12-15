@@ -18,7 +18,7 @@ The key stays on the device. Sign a send, or the spend a Covex page asks for, fr
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/wallet-path-narrow.png">
-    <img src="assets/readme/wallet-path.png" alt="covex.studio asks for a signature and never sees the key. wallet.covex.studio unlocks the vault and makes the signature. Ask, review the exact spend, unlock the vault, sign on the device. The key never crosses." width="1050">
+    <img src="assets/readme/wallet-path.png" alt="The page sends the transaction, not a digest. The wallet rebuilds it and the sighash, unlocks argon2id and AES-GCM at m/44'/111111'/0', and returns 41, the 64-byte Schnorr signature, and 01. The key never crosses." width="1050">
   </picture>
 </p>
 
@@ -62,6 +62,46 @@ npm run build:webwallet
 ```
 
 The built site is `wallet/web/dist/`. It is a build artifact. It is not committed.
+
+<p align="center">
+  <picture>
+    <source media="(max-width: 720px)" srcset="assets/readme/sighash-narrow.png">
+    <img src="assets/readme/sighash.png" alt="Sighash fields in order. Version, previous outputs, sequences, sig-op counts, outpoint, previous script version, previous script, amount, sequence, sig-op count, outputs, lock time, subnetwork, gas, payload, type byte 01. An empty native payload hashes as 32 zero bytes." width="1050">
+  </picture>
+</p>
+
+## What gets signed
+
+The wallet rebuilds the Schnorr message. The fields, in order, are blake2b:
+
+| # | Field | Width |
+|---|---|---|
+| 1 | version | u16 |
+| 2 | previous outputs | one hash |
+| 3 | sequences | one hash |
+| 4 | sig-op counts | one hash |
+| 5 | outpoint | txid, then index |
+| 6 | previous script version | u16 |
+| 7 | previous script | length, then bytes |
+| 8 | amount | u64 |
+| 9 | sequence | u64 |
+| 10 | sig-op count | u8 |
+| 11 | outputs | one hash |
+| 12 | lock time | u64 |
+| 13 | subnetwork | 20 bytes |
+| 14 | gas | u64 |
+| 15 | payload | 32-byte hash |
+| 16 | type | byte `01` |
+
+The three input hashes and the outputs hash run over every input and every output, in order. An empty native payload hashes as 32 zero bytes. A payload that is present is hashed as those bytes. The last byte of the message is `01`, SIG_HASH_ALL.
+
+For a P2SH coin, field 7 is the locking script `aa 20 <blake2b256 of the redeem> 87`, not the redeem script. The redeem script is revealed in the signature script, after the satisfier.
+
+The sig-op count on the input has to equal the count over the whole redeem script, both arms of an If included. The node rejects a mismatch.
+
+What comes back is 66 bytes: `41`, the 64-byte signature, `01`. The key stays in the vault.
+
+The calculator is `frontend/src/lib/redeemer/spendSighash.js`. The opcode bytes and the redeem shapes are in [Covex](https://github.com/CovexStudio/Covex#what-the-node-checks).
 
 ## Why JavaScript
 
