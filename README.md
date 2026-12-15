@@ -13,12 +13,12 @@
   <a href="https://github.com/CovexStudio/covex-recovery">Recovery</a>
 </p>
 
-Covex Wallet is a non-custodial Kaspa wallet. It creates or restores a seed, encrypts the vault on the device, sends KAS, and signs a covenant spend. The seed is not sent to Covex. The studio cannot read the vault, because the vault lives on another origin.
+The key stays on the device. Sign a send, or the spend a Covex page asks for, from the hosted wallet or the extension. The seed is not sent to Covex.
 
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/wallet-path-narrow.png">
-    <img src="assets/readme/wallet-path.png" alt="covex.studio asks for a signature and never sees the key. wallet.covex.studio unlocks the vault and makes the signature. The request crosses by postMessage: please sign this, review the exact spend, unlock the vault, Schnorr sign here. The key never crosses. Up to eight named vaults. One unlocked at a time." width="1050">
+    <img src="assets/readme/wallet-path.png" alt="covex.studio asks for a signature and never sees the key. wallet.covex.studio unlocks the vault and makes the signature. Ask, review the exact spend, unlock the vault, sign on the device. The key never crosses." width="1050">
   </picture>
 </p>
 
@@ -34,15 +34,9 @@ The hosted page and the extension call the same session keyring and the same spe
 
 Derivation follows the Kaspa path `m/44'/111111'/0'`. The vault is argon2id and AES-GCM. A wrong passphrase fails. A flipped byte in the ciphertext fails. The serialized vault does not contain the seed in the clear.
 
-KIP-22 receive is a wallet convention for hiding the public key until spend. It is a P2SH script, not a consensus change, and it is not a post-quantum signature. Ordinary spends still reveal the key they sign with.
+KIP-22 receive hides the public key until spend. It is a P2SH script, not a consensus change, and it is not a post-quantum signature. Ordinary spends still reveal the key they sign with.
 
-## Why the wallet is on Kaspa
-
-The wallet exists to sign Kaspa transactions, including covenant spends, on a proof-of-work network that confirms in seconds.
-
-Kaspa has run at ten blocks a second since Crescendo on 5 May 2025. GHOSTDAG orders blocks that miners produce in parallel. Toccata, on 30 June 2026, made covenant script valid. A signature made here is checked by every node that accepts the block. There is no wallet server that co-signs, and no sequencer that has to be awake for the coin to be yours.
-
-That is also why the recovery file is a separate repository. The wallet is the everyday door. [covex-recovery](https://github.com/CovexStudio/covex-recovery) is the door that still opens when wallet.covex.studio and covex.studio do not.
+The wallet signs. The node decides. Covex does not co-sign. If both sites are down, [covex-recovery](https://github.com/CovexStudio/covex-recovery) builds the spend from the script and the key, and you broadcast it yourself.
 
 ## What is in this repository
 
