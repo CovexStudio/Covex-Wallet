@@ -410,7 +410,7 @@ main[data-screen="locked"] .hero-logo { display: block; width: auto; height: 36p
   background: var(--kaspa-green);
   font-weight: 650;
 }
-#setup-restore.setup-form +.setup-form {
+#setup-restore .setup-form + .setup-form {
   margin-top: 20px;
   padding-top: 18px;
   border-top: 1px solid rgba(255, 255, 255, 0.08);
@@ -1731,7 +1731,7 @@ body.approval-open { overflow: hidden; }
   min-height: var(--tap); cursor: pointer;
 }
 .key-import-note { margin-left: auto; padding: 2px 8px; color: var(--muted); border: 1px solid var(--border); border-radius: 999px; font-size: 11px; font-weight: 500; }
-#reveal-write-stage.phrase-toolbar { justify-content: flex-start; }
+#reveal-write-stage .phrase-toolbar { justify-content: flex-start; }
 @media (min-width: 520px) {
   .phrase-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
@@ -2049,7 +2049,7 @@ a.chip-button { min-height: var(--tap); }
 .form-intro { margin: 0 0 16px; }
 .form-intro h2 { margin: 0 0 4px; color: var(--text); font-size: 17px; font-weight: 650; letter-spacing: -0.01em; }
 .form-intro p { margin: 0; color: var(--muted); font-size: 13.5px; line-height: 1.45; }
-#import-form.form-intro { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
+#import-form .form-intro { margin-top: 26px; padding-top: 22px; border-top: 1px solid var(--line); }
 .setup-form > button.primary { margin-top: 6px; }
 .key-import { margin-top: 20px; padding-top: 6px; border-top: 1px solid var(--line); }
 .key-import > summary { min-height: 48px; color: var(--muted); }

@@ -115,6 +115,39 @@ The hosted send path is mainnet only. Production code does not import the Kaspa 
 
 HTTP sites cannot connect. An https origin you have not approved sees nothing. covex.studio is pre-listed. Every other origin is shown on the wallet page, and nothing is shared until you press Connect. Each later spend is approved again, on the wallet, against the transaction the wallet rebuilt.
 
+## The vault
+
+Version 1. The passphrase runs through argon2id with `t = 3`, `m = 19456` KiB, `p = 1`, then AES-GCM. The salt is 16 bytes. The nonce is 12 bytes. Those parameters are stored on the vault, so a later vault can cost more without making an older one unreadable. A record outside the bounds in `frontend/src/wallet/core/keyring.js` is refused before argon2id runs, so a corrupted record cannot ask the browser for unbounded memory.
+
+The ciphertext lengths match BIP39 entropy plus the 16-byte AES-GCM tag. The seed is not in the JSON in the clear. A wrong passphrase fails the tag. A flipped byte fails the tag.
+
+The roster holds at most 8 vaults (`MAX_WALLETS` in `frontend/src/wallet/ext/vaultRoster.js`). Derivation is `m/44'/111111'/0'`.
+
+## What a page is allowed to send
+
+The extension envelope is `{ covex: 1, type, id, payload }`. The worker checks it at every boundary. A page reaches only `covex.page.*`. Unlock, import, create, and reveal are `covex.popup.*`, and the worker accepts those only from the extension's own origin.
+
+| Type | What the page gets if you approve |
+|---|---|
+| `covex.page.requestAccounts` | A connection. The wallet shows the origin first. |
+| `covex.page.getAccounts` | Accounts already approved for that origin. |
+| `covex.page.disconnect` | That origin is revoked. The page does not get to name a different one. |
+| `covex.page.getNetwork` | The network. |
+| `covex.page.getBalance` | The balance. |
+| `covex.page.getPublicKey` | The x-only key. The address already is that key. |
+| `covex.page.getReceiveAddress` | The next receive address. KIP-22 hides the key until the coin is spent. |
+| `covex.page.signMessage` | A signature over a challenge. This is how a page is published. It does not spend a coin. |
+| `covex.page.signPskt` | A signature over a transaction the wallet parsed from `txJsonString` and hashed itself. |
+| `covex.page.sendKaspa` | A send. |
+| `covex.page.sendKaspaWithNote` | A send whose payload carries a short note. Unknown to an older wallet, so the call fails instead of dropping the note. |
+| `covex.page.cancelRequest` | Drops one in-flight approval from the same origin. |
+
+The hosted page uses `postMessage` instead of the extension worker. The marker is `covexHosted`, version 1. The site sends `hello` until the wallet sends `ready` back to the origin on that hello. Then `request` and `response`. The wallet also emits `event` when accounts or the network change. Nothing in that exchange uses a wildcard target.
+
+An origin that is not approved sees nothing. HTTP is refused. An empty allowlist refuses every origin. A signature approval waits up to 120 seconds. A connect waits up to 10 minutes.
+
+`signPskt` and a covenant spend both end at the same Schnorr message. The previous script hashed for a P2SH coin is the 35-byte lock. The redeem script rides in the signature script, after the satisfier, and is not what the sighash covers.
+
 ## License
 
 [MIT](LICENSE). Copyright 2026 Covex Studio. The same license as [Covex](https://github.com/CovexStudio/Covex).
