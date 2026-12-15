@@ -20,7 +20,7 @@ Sign a send, or the spend a Covex page asks for, from the hosted wallet or the e
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/wallet-path-narrow.png">
-    <img src="assets/readme/wallet-path.png" alt="The page sends the transaction as JSON, not a digest. The browser sets the origin. The wallet rebuilds the inputs, outputs, and sighash, unlocks argon2id then AES-GCM at m/44'/111111'/0', and returns 41, the 64-byte Schnorr signature, and 01. The key never crosses." width="1050">
+    <img src="assets/readme/wallet-path.png" alt="Ask, allow, unlock, rebuild, return. The page sends the transaction as JSON, not a digest. The browser sets the origin. An empty allowlist refuses every origin. argon2id, then AES-GCM, at m/44'/111111'/0'. The wallet rebuilds the 16-field message and returns 41, the 64-byte Schnorr signature, and 01. The key stays in the vault." width="1050">
   </picture>
 </p>
 
