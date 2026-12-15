@@ -140,10 +140,10 @@ export function bytesToHex(bytes) {
  * Layout (matches backend/src/disassembler.rs push_layout @297 and the rusty-kaspa
  * ScriptBuilder::canonical_data_size / add_data):
  *   len == 0           -> [OpFalse]                       (empty value, no data bytes)
- * 1 <= len <= 75 -> [len,...data] (OpData1..OpData75, opcode == len)
- * 76 <= len <= 255 -> [OpPushData1, len,...data]
- * 256 <= len <= 65535 -> [OpPushData2, len_lo, len_hi,...data] (LE length)
- * len >= 65536 -> [OpPushData4, b0, b1, b2, b3,...data] (LE length)
+ *   1   <= len <= 75   -> [len, ...data]                  (OpData1..OpData75, opcode == len)
+ *   76  <= len <= 255  -> [OpPushData1, len, ...data]
+ *   256 <= len <= 65535 -> [OpPushData2, len_lo, len_hi, ...data]   (LE length)
+ *   len >= 65536       -> [OpPushData4, b0, b1, b2, b3, ...data]    (LE length)
  *
  * NOTE: this is the raw data pusher (add_data), NOT the small-integer pusher
  * (add_i64 / OP_1..OP_16). A single byte 0x01..0x10 is still pushed as
@@ -169,8 +169,8 @@ export function pushData(bytes) {
  * Push a 64-byte BIP340 signature in the exact wire form the Rust `push65` emits.
  *
  * Rust (backend/src/covenant_builder.rs:968-970):
- * fn push65(sig: &[u8; 64]) -> Vec<u8> {
- * std::iter::once(65u8).chain(sig.iter().copied()).chain([SIG_HASH_ALL.to_u8()]).collect()
+ *   fn push65(sig: &[u8; 64]) -> Vec<u8> {
+ *       std::iter::once(65u8).chain(sig.iter().copied()).chain([SIG_HASH_ALL.to_u8()]).collect()
  *   }
  *
  * So the payload is 65 BYTES total: a leading 0x41 (OpData65 == 65, the canonical
@@ -180,7 +180,7 @@ export function pushData(bytes) {
  * push65 site (lines 454, 670, 674, 698, 744, 807, 855, 927).
  *
  * @param {Uint8Array} sig64 - the 64-byte schnorr signature (exactly 64 bytes)
- * @returns {Uint8Array} 66 bytes on the wire: [0x41,...sig64, 0x01]
+ * @returns {Uint8Array} 66 bytes on the wire: [0x41, ...sig64, 0x01]
  */
 export function push65(sig64) {
   if (sig64.length !== 64) {
@@ -333,7 +333,7 @@ export function sigOpCount(kind, opts = {}) {
  * @param {Uint8Array} [args.channelSig1]  - p1 sig for a channel close (members[0])
  * @param {Uint8Array} [args.channelSig2]  - p2 sig for a channel close (members[1])
  * @param {Uint8Array} [args.preimageBytes] - the revealed secret (hashlock / htlc-claim / bos reveal)
- * @param {boolean} [args.winnerIsA] - escrow/bos: true = A/IF branch, false = B/ELSE branch
+ * @param {boolean} [args.winnerIsA]       - escrow/bos: true = A/IF branch, false = B/ELSE branch
  * @returns {Uint8Array} the satisfier bytes (no redeem push appended)
  */
 export function buildSatisfier(args) {

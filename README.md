@@ -34,6 +34,22 @@ The site and the wallet are different origins, so the studio cannot read the vau
 | Browser extension | Chrome and Firefox, including the Firefox Android notes | `wallet/extension/` |
 | Keyring, derivation, sighash, hosted protocol | Imported by both doors | `frontend/src/wallet/` |
 
+```mermaid
+flowchart TB
+  P["A Covex page<br/>covex.studio or an approved https origin"]
+  subgraph H["Hosted wallet, wallet.covex.studio"]
+    HR["hosted router<br/>frontend/src/wallet/hosted/"]
+  end
+  subgraph E["Browser extension"]
+    CS["content script"] --> BG["background worker<br/>frontend/src/wallet/ext/"]
+  end
+  P -->|"postMessage covexHosted v1"| HR
+  P -->|"covex.page.* envelope"| CS
+  HR --> L["one library<br/>keyring, derivation, sighash, spend<br/>frontend/src/wallet/core/"]
+  BG --> L
+  L --> V[("encrypted vault<br/>argon2id, then AES-GCM")]
+```
+
 The hosted page and the extension call the same keyring and the same spend code. A signature is recomputed inside the wallet. The wallet does not sign a digest a page composed.
 
 KIP-22 receive hides the public key until the coin is spent. It is a P2SH script, not a consensus change, and it is not a post-quantum signature. An ordinary spend still reveals the key that signed. The vault parameters are in [The vault](#the-vault).
@@ -65,6 +81,8 @@ npm run build:webwallet
 
 The built site is `wallet/web/dist/`. It is a build artifact. It is not committed.
 
+`npm run build:extension` in the same folder builds the extension into `wallet/extension/dist/`. The wallet tests live beside the code under `frontend/src/wallet/` and run with `npm test` from `Covex/frontend`. The `wallet/` and `frontend/src/wallet/` files here are the same files as in Covex.
+
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/sighash-narrow.png">
@@ -73,6 +91,23 @@ The built site is `wallet/web/dist/`. It is a build artifact. It is not committe
 </p>
 
 ## What gets signed
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant P as Page
+  participant W as Covex Wallet
+  actor U as You
+  participant K as Kaspa node
+  P->>W: signPskt with txJsonString, not a digest
+  W->>W: Is this origin approved
+  W->>U: Show the origin and the transaction the wallet parsed
+  U->>W: Approve within 120 seconds
+  W->>W: Unlock the vault, rebuild the 16 field message
+  W->>W: Schnorr sign with SIG_HASH_ALL
+  W-->>P: 41, the 64 byte signature, 01
+  P->>K: The signed transaction, through a relay or a public node
+```
 
 The wallet rebuilds the Schnorr message. The fields, in order, are blake2b:
 
@@ -113,7 +148,7 @@ The key stays in the browser, so the signer is JavaScript. The hosted page and t
 
 The hosted send path is mainnet only. The core does not add a fee output on a plain send beyond the fee the caller set. An error string from the core does not contain the seed.
 
-HTTP origins cannot connect. covex.studio is pre-listed. Every other https origin is shown on the wallet, and nothing is shared until you press Connect. Each later spend is approved again, against the transaction the wallet rebuilt.
+The hosted wallet refuses HTTP origins. covex.studio is pre-listed. Every other https origin is shown on the wallet, and nothing is shared until you press Connect. Each later spend is approved again, against the transaction the wallet rebuilt.
 
 ## The vault
 
