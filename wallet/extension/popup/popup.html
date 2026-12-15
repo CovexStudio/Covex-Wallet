@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Covex Wallet</title>
+<link rel="stylesheet" href="popup.css">
+</head>
+<body>
+<main id="app" data-screen="loading">
+  <header class="top">
+    <span class="brand"><img class="brand-logo" src="wordmark.png" width="128" height="40" alt="Covex"><b>WALLET</b></span>
+    <span class="net" title="This wallet is Kaspa only.">Kaspa</span>
+  </header>
+
+  <!-- pending approvals always render above everything: they are why the badge lit -->
+  <section id="pending" class="pending" hidden></section>
+
+  <!-- Durable own-wallet sends remain visible after popup or browser restart. -->
+  <section id="wallet-activity" class="wallet-activity" hidden></section>
+
+  <section data-when="loading"><p class="muted">Loading…</p></section>
+
+  <section data-when="fresh">
+    <h1>Set up your wallet</h1>
+    <p class="muted">Keys are generated on this device and never leave it. Covex cannot
+    recover a lost passphrase or mnemonic - the written words are the only backup.</p>
+    <form id="create-form">
+      <label>New passphrase (min 8 chars)
+        <input type="password" id="create-pass" minlength="8" required autocomplete="new-password">
+      </label>
+      <button type="submit" class="primary">Create a new wallet</button>
+    </form>
+    <details>
+      <summary>Or import an existing mnemonic</summary>
+      <form id="import-form">
+        <label>12 or 24 words
+          <textarea id="import-mnemonic" rows="3" required autocomplete="off" spellcheck="false"></textarea>
+        </label>
+        <label>New passphrase (min 8 chars)
+          <input type="password" id="import-pass" minlength="8" required autocomplete="new-password">
+        </label>
+        <button type="submit" class="primary">Import</button>
+      </form>
+    </details>
+  </section>
+
+  <section data-when="reveal">
+    <h1>Write these words down</h1>
+    <p class="warn">This is the ONLY time the wallet will show them. Paper, not a file.
+    Anyone with these words controls the funds.</p>
+    <ol id="reveal-words" class="words"></ol>
+    <label class="ack"><input type="checkbox" id="reveal-ack"> I wrote all the words down on paper</label>
+    <button id="reveal-done" class="primary" disabled>Continue</button>
+  </section>
+
+  <section data-when="locked">
+    <h1>Unlock</h1>
+    <form id="unlock-form">
+      <label>Passphrase
+        <input type="password" id="unlock-pass" required autocomplete="current-password">
+      </label>
+      <button type="submit" class="primary">Unlock</button>
+    </form>
+  </section>
+
+  <section data-when="wallet">
+    <div class="balance-row">
+      <div>
+        <div class="muted small">Balance</div>
+        <div id="balance" class="balance">…</div>
+      </div>
+      <button id="lock-now" class="ghost" title="Lock the wallet now">Lock</button>
+    </div>
+    <div class="addr-row">
+      <code id="address" class="addr" title="Your receive address"></code>
+      <button id="copy-addr" class="ghost">Copy</button>
+    </div>
+    <a id="open-covex" class="open-covex" href="https://covex.studio">Open Covex</a>
+
+    <h2>Send</h2>
+    <form id="send-form">
+      <label>To (kaspa: address)
+        <input type="text" id="send-to" required autocomplete="off" spellcheck="false" placeholder="kaspa:q…">
+      </label>
+      <label>Amount (KAS)
+        <input type="text" id="send-amount" required inputmode="decimal" placeholder="0.0">
+      </label>
+      <button type="submit" class="primary">Preview send</button>
+    </form>
+    <div id="send-preview" hidden></div>
+
+    <details>
+      <summary>Redeem a covenant (native)</summary>
+      <p class="muted small">Covex Wallet signs custom P2SH covenant claims itself - it does not
+      need Covex to be online. Paste the redeem script and, for a hashlock, its preimage.</p>
+      <form id="covenant-form">
+        <label>Redeem script (hex)
+          <textarea id="cov-redeem" rows="3" autocomplete="off" spellcheck="false" placeholder="aa20...ac"></textarea>
+        </label>
+        <label>Kind
+          <select id="cov-kind">
+            <option value="hashlock">hashlock</option>
+            <option value="singlesig">singlesig</option>
+          </select>
+          <span class="muted small">Time-locked kinds (CLTV/CSV) arrive once the screen collects
+          the maturity value; the signer already supports them.</span>
+        </label>
+        <label id="cov-preimage-wrap">Preimage (hex, hashlock only)
+          <input type="text" id="cov-preimage" autocomplete="off" spellcheck="false" placeholder="hex">
+        </label>
+        <label>Send claimed funds to
+          <input type="text" id="cov-dest" autocomplete="off" spellcheck="false" placeholder="kaspa:q… (blank = your own address)">
+        </label>
+        <button type="submit" class="primary">Preview redeem</button>
+      </form>
+      <div id="cov-preview" hidden></div>
+    </details>
+
+    <details>
+      <summary>Settings</summary>
+      <form id="settings-form">
+        <label>Auto-lock after (minutes, 0 = never)
+          <input type="number" id="set-autolock" min="0" max="1440" step="1">
+        </label>
+        <button type="submit">Save settings</button>
+        <p class="muted small">Kaspa only. Every send and direct claim uses a compute-mass fee estimate shown before signing.<br>
+        Send and direct-claim fees are estimated from transaction compute mass and shown on every review.</p>
+      </form>
+    </details>
+  </section>
+
+  <p id="error" class="error" hidden></p>
+</main>
+<script src="popup.js" defer></script>
+</body>
+</html>

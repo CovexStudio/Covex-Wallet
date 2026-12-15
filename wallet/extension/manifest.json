@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "Covex Wallet",
+  "version": "0.1.0",
+  "description": "Non-custodial Kaspa wallet with first-class covenants: deploy, monitor, and redeem them natively. Mainnet only. Keys never leave this device.",
+  "permissions": ["storage", "alarms"],
+  "host_permissions": ["https://api.kaspa.org/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_popup": "popup.html", "default_title": "Covex Wallet" },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["inject.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    }
+  ]
+}

@@ -1,0 +1,123 @@
+{
+  "source": "kaspa-wasm32-sdk nodejs 2.1.0 createInputSignature (SighashType.All)",
+  "note": "Throwaway BIP340 test vector key; signatures verify against the digest the wallet computes.",
+  "testXonlyHex": "dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659",
+  "vectors": [
+    {
+      "name": "v1-p2pk-one-bound-output",
+      "version": 1,
+      "txJsonString": "{\"id\":\"01814637c03cfa66de9d0354103f973a50cd13eff51603ca56077daf683296c2\",\"version\":1,\"inputs\":[{\"transactionId\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"index\":0,\"sequence\":\"0\",\"sigOpCount\":0,\"computeBudget\":40,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"100000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":null}}],\"outputs\":[{\"value\":\"99990000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"covenant\":{\"authorizingInput\":0,\"covenantId\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}}],\"subnetworkId\":\"0000000000000000000000000000000000000000\",\"lockTime\":\"0\",\"gas\":\"0\",\"storageMass\":\"0\",\"payload\":\"\"}",
+      "signInputs": [
+        {
+          "index": 0,
+          "sighashType": 1
+        }
+      ],
+      "sdkSignatures": [
+        {
+          "index": 0,
+          "sdkSignatureHex": "41a534e1c0189e8e32a0f8397c4ba9989e0d0eddbad40e8cf6c140633412db94b85db6eb7a0d33238c91aeb23cededf29a104b61df85309bbd5bce25917e80d4f601"
+        }
+      ],
+      "sdkTxId": "01814637c03cfa66de9d0354103f973a50cd13eff51603ca56077daf683296c2"
+    },
+    {
+      "name": "v1-covenant-coin-plus-funding-mixed-outputs",
+      "version": 1,
+      "txJsonString": "{\"id\":\"047bc42b955af8a2536d9fe6c677bd4fe47930f8aeb0c30940ca4ea8764d117f\",\"version\":1,\"inputs\":[{\"transactionId\":\"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"index\":1,\"sequence\":\"7\",\"sigOpCount\":0,\"computeBudget\":120,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"250000000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"blockDaaScore\":\"123456789\",\"isCoinbase\":false,\"covenantId\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}},{\"transactionId\":\"cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc\",\"index\":3,\"sequence\":\"0\",\"sigOpCount\":0,\"computeBudget\":10,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"1000000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":null}}],\"outputs\":[{\"value\":\"500000000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"covenant\":{\"authorizingInput\":0,\"covenantId\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}},{\"value\":\"10000000\",\"scriptPublicKey\":\"0000201111111111111111111111111111111111111111111111111111111111111111ac\",\"covenant\":null},{\"value\":\"739000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"covenant\":null}],\"subnetworkId\":\"0000000000000000000000000000000000000000\",\"lockTime\":\"0\",\"gas\":\"0\",\"storageMass\":\"0\",\"payload\":\"c0ffee\"}",
+      "signInputs": [
+        {
+          "index": 0,
+          "sighashType": 1
+        },
+        {
+          "index": 1,
+          "sighashType": 1
+        }
+      ],
+      "sdkSignatures": [
+        {
+          "index": 0,
+          "sdkSignatureHex": "4152f4cf157723f9749b3d4914e80d281f5f3a7582660a1f24a41088bb40ee1530459368ddcd31f3d81b574296f24d30c2ba22610c43f425fcf1c9792577a1ec1001"
+        },
+        {
+          "index": 1,
+          "sdkSignatureHex": "411ac8ccebde214408ab58500adc599da793e650bb533c5f51844dac08af515746c44062aeb6f714c7b0e71373aaa61085a7b5e371180944ae891c3daf33c0afa301"
+        }
+      ],
+      "sdkTxId": "047bc42b955af8a2536d9fe6c677bd4fe47930f8aeb0c30940ca4ea8764d117f"
+    },
+    {
+      "name": "v1-two-covenants-different-authorizing-inputs",
+      "version": 1,
+      "txJsonString": "{\"id\":\"82c2c2a9683939622a9c4e72f95f5c27b2e5e07f2c6d618378c834ff34e28701\",\"version\":1,\"inputs\":[{\"transactionId\":\"d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1d1\",\"index\":0,\"sequence\":\"0\",\"sigOpCount\":0,\"computeBudget\":200,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"300000000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}},{\"transactionId\":\"d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2d2\",\"index\":2,\"sequence\":\"0\",\"sigOpCount\":0,\"computeBudget\":15,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"300000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":null}}],\"outputs\":[{\"value\":\"290000000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"covenant\":{\"authorizingInput\":0,\"covenantId\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}},{\"value\":\"300000000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"covenant\":{\"authorizingInput\":1,\"covenantId\":\"5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a\"}},{\"value\":\"9000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"covenant\":null}],\"subnetworkId\":\"0000000000000000000000000000000000000000\",\"lockTime\":\"0\",\"gas\":\"0\",\"storageMass\":\"0\",\"payload\":\"\"}",
+      "signInputs": [
+        {
+          "index": 1,
+          "sighashType": 1
+        }
+      ],
+      "sdkSignatures": [
+        {
+          "index": 1,
+          "sdkSignatureHex": "41ca68c55621e8aa52b718d254c7803dd628752cfd722534b1e9503b2cda0265fa62723031248676e5a6b13bba390c5e5a830d179522ccab2120c73b358a77124f01"
+        }
+      ],
+      "sdkTxId": "82c2c2a9683939622a9c4e72f95f5c27b2e5e07f2c6d618378c834ff34e28701"
+    },
+    {
+      "name": "v1-no-bindings-claim-to-key",
+      "version": 1,
+      "txJsonString": "{\"id\":\"ce9623ed5725a967de6a2084be8b08845e3590f63bb96ab3e719c341d41fee4f\",\"version\":1,\"inputs\":[{\"transactionId\":\"e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1e1\",\"index\":0,\"sequence\":\"0\",\"sigOpCount\":0,\"computeBudget\":80,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"50000000\",\"scriptPublicKey\":\"0000aa204bfdd05046c5f1d929c5dec0f015489e691d41630b83aade05cda9dda544ab8787\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":\"cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd\"}}],\"outputs\":[{\"value\":\"49000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"covenant\":null},{\"value\":\"980000\",\"scriptPublicKey\":\"0000201111111111111111111111111111111111111111111111111111111111111111ac\",\"covenant\":null}],\"subnetworkId\":\"0000000000000000000000000000000000000000\",\"lockTime\":\"0\",\"gas\":\"0\",\"storageMass\":\"0\",\"payload\":\"\"}",
+      "signInputs": [
+        {
+          "index": 0,
+          "sighashType": 1
+        }
+      ],
+      "sdkSignatures": [
+        {
+          "index": 0,
+          "sdkSignatureHex": "41a8ed13bcc6093e8815b6b704bccebbac106267cd84fe19ca3a8fb178da6120376d14f4a4714ae36aca6eda497085239b1363c8161575314d3b32610fc36ebebb01"
+        }
+      ],
+      "sdkTxId": "ce9623ed5725a967de6a2084be8b08845e3590f63bb96ab3e719c341d41fee4f"
+    },
+    {
+      "name": "v1-nonzero-locktime-and-sequence",
+      "version": 1,
+      "txJsonString": "{\"id\":\"5eb291910a9a0fc29cf7666fd5d71329646f8b188b2615188bad2b6d2db4926e\",\"version\":1,\"inputs\":[{\"transactionId\":\"f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1f1\",\"index\":5,\"sequence\":\"4294967295\",\"sigOpCount\":0,\"computeBudget\":25,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"77000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":null}}],\"outputs\":[{\"value\":\"76990000\",\"scriptPublicKey\":\"0000201111111111111111111111111111111111111111111111111111111111111111ac\",\"covenant\":null}],\"subnetworkId\":\"0000000000000000000000000000000000000000\",\"lockTime\":\"98765432\",\"gas\":\"0\",\"storageMass\":\"0\",\"payload\":\"00ff\"}",
+      "signInputs": [
+        {
+          "index": 0,
+          "sighashType": 1
+        }
+      ],
+      "sdkSignatures": [
+        {
+          "index": 0,
+          "sdkSignatureHex": "41879e4f7de64d85d686d81990627470a09a1f80f6cf276d62535da2aeb15f7ce1edb821ffc5b7d439cbe597c836db915ff34f3bd00b7ab6a4d0b72d55595397fa01"
+        }
+      ],
+      "sdkTxId": "5eb291910a9a0fc29cf7666fd5d71329646f8b188b2615188bad2b6d2db4926e"
+    },
+    {
+      "name": "v0-regression-sigop",
+      "version": 0,
+      "txJsonString": "{\"id\":\"b75631addeebb608ea23b0c36caa39b0a39251bf6e1fc948ea4348fed8354bc3\",\"version\":0,\"inputs\":[{\"transactionId\":\"a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0\",\"index\":0,\"sequence\":\"0\",\"sigOpCount\":1,\"computeBudget\":0,\"signatureScript\":\"\",\"utxo\":{\"address\":null,\"amount\":\"100000000\",\"scriptPublicKey\":\"000020dff1d77f2a671c5f36183726db2341be58feae1da2deced843240f7b502ba659ac\",\"blockDaaScore\":\"1000\",\"isCoinbase\":false,\"covenantId\":null}}],\"outputs\":[{\"value\":\"99990000\",\"scriptPublicKey\":\"0000201111111111111111111111111111111111111111111111111111111111111111ac\",\"covenant\":null}],\"subnetworkId\":\"0000000000000000000000000000000000000000\",\"lockTime\":\"0\",\"gas\":\"0\",\"storageMass\":\"0\",\"payload\":\"\"}",
+      "signInputs": [
+        {
+          "index": 0,
+          "sighashType": 1
+        }
+      ],
+      "sdkSignatures": [
+        {
+          "index": 0,
+          "sdkSignatureHex": "41f92f1fa959618b048c52ec4b66f82be2a4f64513cc5a57d6de8a153dd5e1dfcae3e2ca4092815deb1901f49ad6a122f04703bceed4669e8806122fea76ed3ebd01"
+        }
+      ],
+      "sdkTxId": "b75631addeebb608ea23b0c36caa39b0a39251bf6e1fc948ea4348fed8354bc3"
+    }
+  ]
+}

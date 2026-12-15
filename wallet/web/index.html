@@ -1,0 +1,504 @@
+<!doctype html>
+<html lang="en" data-theme="dark" data-theme-preference="dark" style="color-scheme: dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Covex</title>
+<meta name="description" content="Non-custodial Kaspa wallet with first-class covenants. Keys stay on your device.">
+<meta name="theme-color" content="#070709">
+<meta name="color-scheme" content="dark">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png?v=logo322">
+<link rel="apple-touch-icon" href="icons/icon-192.png?v=logo322">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <!-- Outside the page column so a request covers the whole window. -->
+  <div id="dapp-request" class="dapp-request" role="dialog" aria-modal="true" aria-label="Wallet request" tabindex="-1" hidden></div>
+<main id="app" data-screen="loading">
+  <header class="top">
+    <span class="brand" aria-label="Covex Wallet">
+      <img class="brand-logo" src="icons/wordmark.png?v=logo322" width="200" height="52" alt="Covex">
+      <span class="brand-product">Wallet</span>
+    </span>
+  </header>
+
+  <!-- The dapp surface. Both stay hidden unless another window opened this page AND that
+       window is a site this wallet serves; a user visiting their own wallet never sees them. -->
+  <div id="dapp-bar" class="dapp-bar" hidden></div>
+  <p id="setup-request-hold" class="warn setup-request-hold" hidden>An app is waiting to connect.</p>
+  <p id="site-request-hold" class="site-request-hold" hidden>Waiting for a request.</p>
+  <p id="error" class="error global-error" role="alert" aria-live="assertive" tabindex="-1" hidden></p>
+  <!-- Shown only while a site has sent the person here for one request (requestMode.js). -->
+  <section id="request-splash" class="request-splash" role="status" aria-live="polite">
+    <img class="request-splash-logo" src="icons/wordmark.png?v=logo322" width="200" height="52" alt="Covex">
+    <p id="request-splash-title" class="request-splash-title">Connecting</p>
+    <p id="request-splash-text" class="request-splash-text">Waiting for Covex.</p>
+    <button type="button" id="request-splash-close" class="request-splash-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </section>
+  <!-- Recovery must remain visible while the vault is locked after a browser restart. It holds
+       public transaction receipts only, never keys or seed material. -->
+  <section id="transaction-recovery" class="transaction-recovery" aria-live="polite" hidden></section>
+
+  <section data-when="loading">
+    <div class="skeleton" aria-hidden="true"></div>
+    <div class="skeleton skeleton-wide" aria-hidden="true"></div>
+  </section>
+
+  <section data-when="fresh" class="onboarding-shell setup" aria-labelledby="fresh-heading">
+    <div class="setup-aside">
+      <div class="hero-brand page-logo">
+        <img class="hero-logo" src="icons/wordmark.png?v=logo322" width="235" height="72" alt="Covex">
+      </div>
+      <div class="onboarding-copy">
+        <p id="resume-saved-row" class="back-row" hidden>
+          <button type="button" id="resume-saved" class="back-link"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 12H5"/><path d="m12 19-7-7 7-7"/></svg>Back to saved wallets</button>
+        </p>
+        <h1 id="fresh-heading" tabindex="-1">New wallet</h1>
+        <p class="onboarding-lede">Keys stay on this device.</p>
+      </div>
+      <ol class="setup-points">
+        <li><span>01</span>Keys are encrypted with your passphrase and stay on this device.</li>
+        <li><span>02</span>Every request shows what it spends and where it pays before you sign.</li>
+        <li><span>03</span>Your recovery words are shown once. Paper is the backup.</li>
+      </ol>
+    </div>
+    <div class="setup-panel">
+      <div class="setup-tabs" role="tablist" aria-label="Wallet setup">
+        <button type="button" role="tab" id="setup-tab-create" aria-controls="setup-create" aria-selected="true" class="is-active">Create new</button>
+        <button type="button" role="tab" id="setup-tab-restore" aria-controls="setup-restore" aria-selected="false">Restore existing</button>
+      </div>
+      <div id="setup-create" role="tabpanel" aria-labelledby="setup-tab-create">
+      <ol class="step-rail" aria-label="Create steps">
+        <li class="is-current" aria-current="step"><span>1</span>Passphrase</li>
+        <li><span>2</span>Words</li>
+        <li><span>3</span>Check</li>
+      </ol>
+      <form id="create-form" class="setup-form">
+        <div class="form-intro">
+          <h2>Choose a passphrase</h2>
+          <p>It locks this wallet on this device. Next you get 24 recovery words to write down.</p>
+        </div>
+        <label>Passphrase
+          <span class="password-field"><input type="password" id="create-pass" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters"><button type="button" class="password-toggle" data-toggle-password="create-pass" aria-pressed="false">Show</button></span>
+        </label>
+          <p id="create-pass-hint" class="pass-hint" aria-live="polite"></p>
+        <label>Confirm passphrase
+          <span class="password-field"><input type="password" id="create-pass-confirm" minlength="8" required autocomplete="new-password" placeholder="Type it again"><button type="button" class="password-toggle" data-toggle-password="create-pass-confirm" aria-pressed="false">Show</button></span>
+        </label>
+          <p id="create-match-hint" class="pass-hint" aria-live="polite"></p>
+        <button type="submit" id="create-submit" class="primary" disabled>Continue</button>
+      </form>
+      </div>
+      <div id="setup-restore" role="tabpanel" aria-labelledby="setup-tab-restore" hidden>
+        <ol class="step-rail" aria-label="Restore steps">
+          <li class="is-current" aria-current="step"><span>1</span>Words</li>
+          <li><span>2</span>Passphrase</li>
+        </ol>
+        <form id="import-form" class="setup-form" autocomplete="off">
+          <fieldset class="phrase-fieldset">
+            <legend>Recovery words</legend>
+            <div class="phrase-toolbar">
+              <div id="import-length-choice" class="seg" role="group" aria-label="Number of recovery words">
+                <button type="button" data-length="12" aria-pressed="true" class="is-active">12 words</button>
+                <button type="button" data-length="24" aria-pressed="false">24 words</button>
+              </div>
+              <span id="import-length-note" class="seg-note" hidden></span>
+              <label class="sr-only">Length
+                <select id="import-length" tabindex="-1" aria-hidden="true">
+                  <option value="12" selected>12 words</option>
+                  <option value="15">15 words</option>
+                  <option value="18">18 words</option>
+                  <option value="21">21 words</option>
+                  <option value="24">24 words</option>
+                </select>
+              </label>
+              <button type="button" id="import-toggle" class="chip-button" aria-pressed="false">Show words</button>
+            </div>
+            <p class="field-help phrase-help">Paste the whole phrase into box 1 and it fills every box in order. Each word is checked against the standard list as you type.</p>
+            <ol id="import-grid" class="phrase-grid is-masked" aria-label="Recovery words"></ol>
+            <div id="import-suggest" class="phrase-suggest" aria-label="Word suggestions" hidden></div>
+            <div class="phrase-footer">
+              <p id="import-phrase-status" class="phrase-status" role="status" aria-live="polite"></p>
+              <button type="button" id="import-clear" class="chip-button">Clear all</button>
+            </div>
+          </fieldset>
+          <textarea id="import-mnemonic" hidden aria-hidden="true" tabindex="-1" autocomplete="off" spellcheck="false"></textarea>
+          <div class="form-intro">
+            <h2>Passphrase for this device</h2>
+            <p>It locks the restored wallet here. It does not need to match any earlier passphrase.</p>
+          </div>
+          <label>Passphrase
+            <span class="password-field"><input type="password" id="import-pass" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters"><button type="button" class="password-toggle" data-toggle-password="import-pass" aria-pressed="false">Show</button></span>
+          </label>
+          <p id="import-pass-hint" class="pass-hint" aria-live="polite"></p>
+          <label>Confirm passphrase
+            <span class="password-field"><input type="password" id="import-pass-confirm" minlength="8" required autocomplete="new-password" placeholder="Type it again"><button type="button" class="password-toggle" data-toggle-password="import-pass-confirm" aria-pressed="false">Show</button></span>
+          </label>
+          <p id="import-match-hint" class="pass-hint" aria-live="polite"></p>
+          <button type="submit" id="import-submit" class="primary" disabled>Restore wallet</button>
+        </form>
+        <details class="key-import">
+          <summary><span>Import a private key instead</span><span class="key-import-note">Advanced</span></summary>
+        <form id="import-hex-form" class="setup-form">
+          <label>Private key hex
+            <textarea id="import-hex" rows="2" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="64 hex characters"></textarea>
+          </label>
+          <label>Passphrase
+            <span class="password-field"><input type="password" id="import-hex-pass" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters"><button type="button" class="password-toggle" data-toggle-password="import-hex-pass" aria-pressed="false">Show</button></span>
+          </label>
+          <p id="import-hex-pass-hint" class="pass-hint" aria-live="polite"></p>
+          <label>Confirm
+            <span class="password-field"><input type="password" id="import-hex-pass-confirm" minlength="8" required autocomplete="new-password" placeholder="Enter it again"><button type="button" class="password-toggle" data-toggle-password="import-hex-pass-confirm" aria-pressed="false">Show</button></span>
+          </label>
+          <p id="import-hex-match-hint" class="pass-hint" aria-live="polite"></p>
+          <button type="submit" id="import-hex-submit" class="primary" disabled>Import key</button>
+        </form>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <section data-when="reveal" class="focus-shell reveal-shell" data-stage="write" aria-labelledby="reveal-heading">
+    <div class="focus-panel recovery-panel">
+      <ol class="step-rail" aria-label="Create steps">
+        <li class="is-done"><span>1</span>Passphrase</li>
+        <li class="rail-write"><span>2</span>Words</li>
+        <li class="rail-check"><span>3</span>Check</li>
+      </ol>
+      <h1 id="reveal-heading" tabindex="-1">Your recovery words</h1>
+      <div id="reveal-write-stage">
+        <p class="notice"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 9v4"/><path d="M12 17h.01"/><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0z"/></svg><span>This is the only time they are shown. Anyone with them controls the wallet.</span></p>
+        <p class="phrase-note"><strong>Write them on paper, in order,</strong> and keep the paper offline. Word 1 is the first word.</p>
+        <div class="phrase-toolbar">
+          <button type="button" id="reveal-toggle" class="chip-button is-accent" aria-pressed="false">Reveal words</button>
+          <button type="button" id="reveal-copy" class="chip-button">Copy</button>
+        </div>
+        <ol id="reveal-words" class="phrase-grid phrase-grid-readonly is-masked" aria-label="Your recovery words"></ol>
+        <label class="ack"><input type="checkbox" id="reveal-ack" disabled> I wrote every word down in order</label>
+        <button id="reveal-start-verify" class="primary" disabled>Check my copy</button>
+      </div>
+      <div id="reveal-verify-stage" class="recovery-check" hidden>
+        <div class="recovery-check-heading">
+          <h2>Check your copy</h2>
+          <button id="reveal-show-again" type="button" class="ghost">Show words again</button>
+        </div>
+        <p id="reveal-check-status" class="phrase-status check-status" role="status" aria-live="polite"></p>
+        <ol id="reveal-challenges" class="phrase-grid confirm-grid" aria-label="Backup check"></ol>
+        <button id="reveal-check" type="button" class="primary">Check words</button>
+        <button id="reveal-done" type="button" class="primary recovery-continue" hidden>Open wallet</button>
+      </div>
+    </div>
+  </section>
+
+  <section data-when="locked" class="focus-shell" aria-labelledby="locked-heading">
+    <div class="focus-panel unlock-panel">
+      <div class="hero-brand">
+        <img class="hero-logo" src="icons/wordmark.png?v=logo322" width="235" height="72" alt="Covex">
+      </div>
+      <div class="lock-mark" aria-hidden="true" hidden></div>
+      <h1 id="locked-heading" tabindex="-1">Log in</h1>
+      <p id="unlock-wallet-label" class="unlock-wallet-label" hidden></p>
+      <form id="unlock-form">
+        <label>Passphrase
+          <span class="password-field"><input type="password" id="unlock-pass" required autocomplete="current-password" placeholder="Passphrase"><button type="button" class="password-toggle" data-toggle-password="unlock-pass" aria-pressed="false">Show</button></span>
+        </label>
+        <button type="submit" class="primary" id="unlock-submit">Log in</button>
+      </form>
+      <div id="wallet-roster" class="wallet-roster" hidden></div>
+      <p class="add-wallet-row">
+        <button type="button" id="add-wallet-locked" class="ghost">Add another wallet</button>
+      </p>
+      <details id="replace-wallet" class="replace-wallet">
+      <summary>Erase this wallet</summary>
+      <p class="warn">Removes this wallet from this browser. You need the written recovery phrase to use it again.</p>
+      <label class="ack">
+        <input type="checkbox" id="replace-ack">
+        I have the recovery phrase, or I accept losing this wallet
+      </label>
+      <div id="replace-actions" hidden>
+        <h2>Create a new wallet</h2>
+        <form id="replace-create-form">
+          <label>New passphrase
+            <span class="password-field"><input type="password" id="replace-create-pass" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-toggle-password="replace-create-pass" aria-pressed="false">Show</button></span>
+          </label>
+          <label>Confirm
+            <span class="password-field"><input type="password" id="replace-create-pass-confirm" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-toggle-password="replace-create-pass-confirm" aria-pressed="false">Show</button></span>
+          </label>
+          <button type="submit" class="primary">Erase and create</button>
+        </form>
+
+        <h2>Import recovery words</h2>
+        <form id="replace-import-form">
+          <label>Recovery words
+            <textarea id="replace-import-mnemonic" rows="3" required autocomplete="off" spellcheck="false" placeholder="12 to 24 words"></textarea>
+          </label>
+          <label>New passphrase
+            <span class="password-field"><input type="password" id="replace-import-pass" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-toggle-password="replace-import-pass" aria-pressed="false">Show</button></span>
+          </label>
+          <label>Confirm
+            <span class="password-field"><input type="password" id="replace-import-pass-confirm" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-toggle-password="replace-import-pass-confirm" aria-pressed="false">Show</button></span>
+          </label>
+          <button type="submit" class="primary" id="replace-import-submit">Erase and import</button>
+        </form>
+
+        <h2>Import a private key</h2>
+        <form id="replace-import-hex-form">
+          <label>Private key hex
+            <textarea id="replace-import-hex" rows="2" required autocomplete="off" spellcheck="false" placeholder="64 hex characters"></textarea>
+          </label>
+          <label>New passphrase
+            <span class="password-field"><input type="password" id="replace-import-hex-pass" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-toggle-password="replace-import-hex-pass" aria-pressed="false">Show</button></span>
+          </label>
+          <label>Confirm
+            <span class="password-field"><input type="password" id="replace-import-hex-pass-confirm" minlength="8" required autocomplete="new-password"><button type="button" class="password-toggle" data-toggle-password="replace-import-hex-pass-confirm" aria-pressed="false">Show</button></span>
+          </label>
+          <button type="submit" class="primary" id="replace-import-hex-submit">Erase and import key</button>
+        </form>
+      </div>
+      </details>
+    </div>
+  </section>
+
+  <section data-when="wallet" class="wallet-shell" aria-labelledby="wallet-heading">
+    <h1 id="wallet-heading" class="sr-only" tabindex="-1">Your wallet</h1>
+    <div class="wallet-toolbar">
+      <span class="brand wallet-brand" aria-label="Covex Wallet">
+        <img class="brand-logo" src="icons/wordmark.png?v=logo322" width="200" height="52" alt="Covex">
+      </span>
+      <div class="wallet-toolbar-actions">
+      <button id="wallet-switch" type="button" class="wallet-switch" title="Switch wallet" aria-label="Switch wallet"><span id="wallet-switch-name">Wallet</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+      <a id="open-covex" class="open-covex" href="https://covex.studio">Open Covex<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></a>
+      <button id="lock-now" class="lock-button" title="Log out. The wallet stays saved on this device." aria-label="Log out">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
+        <span class="lock-label">Log out</span>
+      </button>
+      </div>
+    </div>
+    <div class="wallet-stage">
+    <div class="wallet-hero">
+      <p class="balance-caption">Total balance</p>
+      <div id="balance" class="balance">…</div>
+      <div class="balance-meta">
+        <p id="balance-live" class="balance-live" hidden><span>Updated</span></p>
+        <button id="quick-refresh" type="button" class="refresh-button" title="Refresh balance and history" aria-label="Refresh balance and history">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3.1-6.7"/><path d="M21 3v6h-6"/></svg>
+          <span>Refresh</span>
+        </button>
+      </div>
+      <div class="addr-row">
+        <code id="address" class="addr" title="Your receive address"></code>
+        <button id="copy-addr" type="button" class="copy-button" aria-label="Copy receive address">Copy</button>
+      </div>
+      <div class="quick-actions" aria-label="Wallet actions">
+        <button id="quick-receive" type="button" class="quick-action" data-open-view="receive">
+          <span class="quick-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m7 12 5 5 5-5"/><path d="M5 20h14"/></svg>
+          </span>
+          <span>Receive</span>
+        </button>
+        <button id="quick-send" type="button" class="quick-action" data-open-view="send">
+          <span class="quick-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V8"/><path d="m7 12 5-5 5 5"/><path d="M5 4h14"/></svg>
+          </span>
+          <span>Send</span>
+        </button>
+      </div>
+      <p id="wallet-action-status" class="sr-only" role="status" aria-live="polite"></p>
+    </div>
+
+    <div class="wallet-workspace">
+      <div id="wallet-view-portfolio" class="wallet-view" data-wallet-view="portfolio" role="tabpanel" aria-labelledby="wallet-tab-portfolio">
+        <div id="standalone-hint" class="standalone-hint" hidden></div>
+        <section class="wallet-section assets-panel" aria-labelledby="assets-heading">
+          <div class="section-heading"><h2 id="assets-heading">Assets</h2></div>
+          <div class="list-card">
+            <div class="asset-row">
+              <span class="asset-mark kaspa-mark" aria-hidden="true"><svg viewBox="42.42 42.44 112.17 112" xmlns="http://www.w3.org/2000/svg"><circle fill="#fff" cx="98.52" cy="98.43" r="41.03"/><path fill="#70c7ba" d="M149.42,76.34c-2.8-6.76-7.22-13.03-12.32-18.12-5.08-5.1-11.61-8.91-18.38-11.71-6.51-2.71-13.78-4.07-21.28-4.07s-15.21.27-21.72,2.98c-6.76,2.8-12.42,8.12-17.51,13.22-5.1,5.1-11.02,10.51-13.82,17.26-2.71,6.53-1.83,14.48-1.83,21.99s.55,14.85,3.26,21.38c2.8,6.76,8.52,11.54,13.6,16.64,5.1,5.1,9.71,11.18,16.47,13.98,6.53,2.71,14.04,4.55,21.54,4.55s14.87-2.22,21.4-4.94c6.75-2.8,12.86-7.18,17.96-12.27,5.1-5.1,9.19-11.32,12.01-18.08,2.7-6.51,5.79-13.76,5.79-21.26s-2.48-15-5.19-21.53ZM113.16,129.83l-11.88-1.75,3.39-23-24.87,19.16-7.32-9.56,21.82-16.8-21.82-16.81,7.32-9.56,24.87,19.16-3.39-22.99,11.88-1.77,4.73,31.98-4.73,31.96Z"/></svg></span>
+              <div class="asset-copy"><strong>Kaspa</strong></div>
+              <div class="asset-value"><strong id="asset-kas-amount" class="num">…</strong></div>
+            </div>
+          </div>
+        </section>
+        <section class="wallet-section activity-panel history-panel" aria-labelledby="history-heading">
+          <div class="section-heading activity-heading">
+            <h2 id="history-heading">Activity</h2>
+            <a id="history-explorer" class="section-link" href="https://explorer.kaspa.org" target="_blank" rel="noreferrer">Explorer<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></a>
+          </div>
+          <div id="history-list" class="list-card activity-list" aria-live="polite"><p class="empty-state">Loading activity…</p></div>
+          <button type="button" id="history-more" class="ghost wide-ghost" hidden>Show more</button>
+        </section>
+      </div>
+
+      <div id="wallet-view-receive" class="wallet-view" data-wallet-view="receive" role="tabpanel" aria-labelledby="wallet-tab-receive" hidden>
+        <div class="receive-card">
+          <div id="receive-qr" class="receive-qr" aria-label="QR code for your receive address"></div>
+          <p id="receive-qr-note" class="receive-qr-note" aria-live="polite">Any Kaspa wallet can scan this to pay you.</p>
+          <p class="receive-caption">Your Kaspa address</p>
+          <button id="receive-address-toggle" type="button" class="receive-address-toggle" aria-expanded="false" title="Tap to show the full address"><code id="receive-address-full" class="receive-address"></code></button>
+          <div class="receive-amount">
+            <label for="receive-amount">Ask for an amount <span class="receive-optional">optional</span></label>
+            <div class="receive-amount-row">
+              <input id="receive-amount" type="text" inputmode="decimal" autocomplete="off" spellcheck="false" placeholder="0" aria-describedby="receive-amount-help" />
+              <span class="receive-amount-unit">KAS</span>
+            </div>
+            <p id="receive-amount-help" class="field-help">Adds the amount to the QR code and the payment link.</p>
+          </div>
+          <p class="field-help receive-help">Only send KAS to this address.</p>
+          <div class="receive-actions">
+            <button id="copy-receive-full" type="button" class="primary">Copy address</button>
+            <button id="share-receive" type="button">Share</button>
+          </div>
+          <button id="copy-receive-link" type="button" class="ghost receive-link-button" hidden>Copy payment link</button>
+        </div>
+      </div>
+
+      <div id="wallet-view-send" class="wallet-view" data-wallet-view="send" role="tabpanel" aria-labelledby="wallet-tab-send" hidden>
+        <h2 id="send-heading" class="sr-only">Send</h2>
+        <form id="send-form" class="transaction-form">
+          <div class="available-line"><span>Available</span><strong id="send-available">Loading...</strong></div>
+          <label>To
+            <span class="input-action-field"><input type="text" id="send-to" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="kaspa:q…"><button id="paste-send-address" type="button">Paste</button></span>
+          </label>
+          <p id="send-to-contact" class="field-help send-contact-match" hidden></p>
+          <div id="send-contacts" class="contact-chips" role="group" aria-label="Contacts" hidden></div>
+          <label>Amount
+            <span class="amount-field"><input type="text" id="send-amount" required inputmode="decimal" placeholder="0"><button id="send-max" type="button">Max</button><b>KAS</b></span>
+          </label>
+          <p class="field-help">The network fee is priced from the size of the transaction and shown before you sign.</p>
+          <button type="submit" class="primary send-submit">Review</button>
+        </form>
+        <div id="send-preview" hidden></div>
+      </div>
+
+      <div id="wallet-view-tools" class="wallet-view" data-wallet-view="tools" role="tabpanel" aria-labelledby="wallet-tab-tools" hidden>
+        <section class="session-card session-now" aria-labelledby="session-now-heading">
+          <div class="session-now-row">
+            <div>
+              <h2 id="session-now-heading">Signed in</h2>
+              <p class="field-help">Log out locks this wallet. It stays saved on this device and opens again with your passphrase.</p>
+            </div>
+            <button type="button" id="settings-lock" class="lock-button is-prominent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>Log out</button>
+          </div>
+        </section>
+        <section class="session-card" aria-labelledby="saved-wallets-heading">
+          <h2 id="saved-wallets-heading">Wallets</h2>
+          <div id="saved-wallets" class="saved-wallets"></div>
+          <button type="button" id="add-wallet" class="ghost">Add another wallet</button>
+        </section>
+        <section class="session-card" aria-labelledby="sites-heading">
+          <h2 id="sites-heading">Connected apps</h2>
+          <p class="field-help">A connected app can see this address and ask you to approve requests. It cannot spend without you. Disconnect an app to end that.</p>
+          <div id="connected-sites" class="settings-list"><p class="empty-state">No connected apps.</p></div>
+        </section>
+        <section class="session-card" aria-labelledby="contacts-heading">
+          <h2 id="contacts-heading">Address book</h2>
+          <div id="address-book" class="settings-list"><p class="empty-state">No contacts yet.</p></div>
+          <form id="contact-form" class="contact-form">
+            <label>Name
+              <input type="text" id="contact-name" maxlength="40" autocomplete="off" placeholder="Name">
+            </label>
+            <label>Address
+              <input type="text" id="contact-address" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="kaspa:q…">
+            </label>
+            <button type="submit">Save contact</button>
+          </form>
+        </section>
+        <section class="session-card" aria-labelledby="session-heading">
+          <h2 id="session-heading">Security settings</h2>
+          <form id="settings-form">
+            <label>Stay signed in
+              <select id="set-autolock">
+                <option value="0">Until I log out</option>
+                <option value="1">1 minute</option>
+                <option value="5">5 minutes</option>
+                <option value="15">15 minutes</option>
+                <option value="60">1 hour</option>
+                <option value="480">8 hours</option>
+                <option value="1440">24 hours</option>
+              </select>
+            </label>
+            <button type="submit">Save</button>
+            <p id="settings-status" class="settings-confirmation" role="status" aria-live="polite" hidden></p>
+          </form>
+          <p class="field-help settings-note">To delete a wallet from this browser, use Remove under Wallets. Your recovery words were shown once, when the wallet was created. The written copy is the only backup.</p>
+        </section>
+        <section class="session-card" aria-labelledby="coins-heading">
+          <h2 id="coins-heading">Coins</h2>
+          <dl class="settings-facts">
+            <dt>Coins held</dt><dd id="coin-count">…</dd>
+          </dl>
+          <p class="field-help">Many small coins make sends larger and fees higher. Combining sends your whole balance back to this address in one coin. You review it before signing.</p>
+          <button type="button" id="combine-coins">Review combine</button>
+        </section>
+        <section class="session-card" aria-labelledby="about-heading">
+          <h2 id="about-heading">About this wallet</h2>
+          <dl class="settings-facts">
+            <dt>Address type</dt><dd id="address-kind">Schnorr key</dd>
+            <dt>Wallet build</dt><dd id="wallet-build">…</dd>
+          </dl>
+        </section>
+        <details id="covenant-recovery" class="card">
+          <summary>Covenant recovery</summary>
+          <p id="cov-scope" class="field-help">This form spends a hashlock or a single signature. The readout names every opcode and the witness fields. A redeem longer than 520 bytes is not spent here.</p>
+          <form id="cov-form">
+            <label>Redeem script (hex)
+              <textarea id="cov-redeem" rows="8" autocomplete="off" spellcheck="false" placeholder="Paste the redeem script"></textarea>
+            </label>
+            <div id="cov-script-read" class="script-readout" hidden></div>
+            <label>Kind
+              <select id="cov-kind"><option value="hashlock">hashlock</option><option value="singlesig">singlesig</option></select>
+            </label>
+            <label id="cov-preimage-wrap">Preimage (hex, hashlock only)
+              <input type="text" id="cov-preimage" autocomplete="off" spellcheck="false" placeholder="hex">
+            </label>
+            <label>Send claimed funds to
+              <input type="text" id="cov-dest" autocomplete="off" spellcheck="false" placeholder="kaspa:q… (blank = this wallet)">
+            </label>
+            <button type="submit" class="primary">Preview redeem</button>
+          </form>
+          <div id="cov-preview" hidden></div>
+        </details>
+      </div>
+    </div>
+    </div>
+
+    <nav class="wallet-tabs" role="tablist" aria-label="Wallet sections">
+      <button type="button" role="tab" id="wallet-tab-portfolio" data-wallet-tab="portfolio" aria-controls="wallet-view-portfolio" aria-selected="true" class="is-active"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 11.5 12 4l9 7.5"/><path d="M5 10v10h14V10"/><path d="M10 20v-5h4v5"/></svg><span>Home</span></button>
+      <button type="button" role="tab" id="wallet-tab-receive" data-wallet-tab="receive" aria-controls="wallet-view-receive" aria-selected="false" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v12"/><path d="m7 12 5 5 5-5"/><path d="M5 20h14"/></svg><span>Receive</span></button>
+      <button type="button" role="tab" id="wallet-tab-send" data-wallet-tab="send" aria-controls="wallet-view-send" aria-selected="false" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20V8"/><path d="m7 12 5-5 5 5"/><path d="M5 4h14"/></svg><span>Send</span></button>
+      <button type="button" role="tab" id="wallet-tab-tools" data-wallet-tab="tools" aria-controls="wallet-view-tools" aria-selected="false" tabindex="-1"><svg class="tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg><span>Settings</span></button>
+    </nav>
+  </section>
+
+  <dialog id="reveal-copy-confirm" class="confirm-dialog">
+    <p>Copy your recovery words? Other apps, clipboard history and synced devices can read the clipboard. Writing them on paper is safer.</p>
+    <div class="confirm-actions">
+      <button type="button" id="reveal-copy-yes" class="primary">Copy anyway</button>
+      <button type="button" id="reveal-copy-no" class="ghost">Cancel</button>
+    </div>
+    <form method="dialog" class="dialog-x-form"><button type="submit" class="dialog-x" value="cancel" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></form>
+  </dialog>
+
+  <dialog id="lock-confirm" class="confirm-dialog">
+    <p>Log out of this wallet? It stays saved on this device. You will need your passphrase to open it again.</p>
+    <div class="confirm-actions">
+      <button type="button" id="lock-confirm-yes" class="primary">Log out</button>
+      <button type="button" id="lock-confirm-no" class="ghost">Cancel</button>
+    </div>
+    <form method="dialog" class="dialog-x-form"><button type="submit" class="dialog-x" value="cancel" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></form>
+  </dialog>
+
+  <dialog id="remove-wallet-confirm" class="confirm-dialog">
+    <p id="remove-wallet-copy">Remove this wallet from this browser? You still need the written recovery phrase to use it again.</p>
+    <div class="confirm-actions">
+      <button type="button" id="remove-wallet-yes" class="primary">Remove</button>
+      <button type="button" id="remove-wallet-no" class="ghost">Keep</button>
+    </div>
+    <form method="dialog" class="dialog-x-form"><button type="submit" class="dialog-x" value="cancel" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></form>
+  </dialog>
+
+</main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

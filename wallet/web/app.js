@@ -1,0 +1,1853 @@
+// app.js - the standalone Covex Wallet web app (wallet.covex.studio), an installable PWA.
+//
+// It reuses the SAME tested wallet core and session state machine as the browser extension:
+// createSessionKeyring is storage-agnostic, so here it runs directly in the page over a
+// localStorage adapter, and the send/redeem logic is the exact core that the engine oracles
+// grade. There is no extension message-passing here, so the wallet's own UI calls the keyring
+// directly - one trusted context, this page.
+//
+// It is ALSO the connectable wallet for covex.studio and for other https sites you approve.
+// When another window opens this page, the dapp surface in connect.js turns on and answers
+// provider calls over postMessage, with every spend and signature approved on this page by the
+// user. That is what lets Covex be used with no browser extension at all. That is the
+// cross-browser phone path, including ordinary Chrome and Safari mobile tabs;
+// extension-capable browsers can still use the packaged extension.
+//
+// SECURITY: the wallet lives on its OWN origin (a subdomain), so the browser walls its
+// encrypted vault off from every other site. The argon2id+AES-GCM vault stays in this origin's
+// localStorage. While signed in, persistUnlock keeps a wrapped copy of the live secret so a
+// refresh stays in the wallet until the user confirms Log out. Keys never leave the device.
+
+import { createSessionKeyring, VAULT_STORE_KEY, UNLOCK_SESSION_KEY } from '../../frontend/src/wallet/ext/sessionKeyring.js';
+import { createVaultRoster, MAX_WALLETS, ROSTER_STORE_KEY } from '../../frontend/src/wallet/ext/vaultRoster.js';
+import { startConnectSurface } from './connect.js';
+import { markRequestModeEarly } from './requestMode.js';
+import {
+  fetchAddressBalanceSompi,
+  fetchAddressUtxos,
+  generateWalletMnemonic,
+  sompiToKas,
+} from '../../frontend/src/wallet/core/index.js';
+import { isValidMnemonic } from '../../frontend/src/wallet/core/derivation.js';
+import { covenantClaimFeeSompi, sendFeeSompi } from '../../frontend/src/wallet/core/feeMass.js';
+import {
+  assertSendPreviewUnchanged,
+  hostedInputKey,
+  HOSTED_SEND_JOURNAL_KEY,
+} from '../../frontend/src/wallet/hosted/sendJournal.js';
+import { renderReceiveQr } from './qr.js';
+import { wordlist as BIP39_ENGLISH } from '../../frontend/node_modules/@scure/bip39/wordlists/english.js';
+import { passphraseHint, matchHint, challengeResults } from './phraseGrid.js';
+import { mountPhraseGrid, renderRevealGrid, renderConfirmGrid, markConfirmGrid } from './phraseGridUi.js';
+import { publicApiBaseFor } from '../../frontend/src/lib/kaspaPublicApi.js';
+import {
+  ADDRESS_BOOK_KEY,
+  addContact,
+  connectedSites,
+  contactName,
+  formatKas,
+  historyRows,
+  historyTitle,
+  middleTruncate,
+  parseAddressBook,
+  removeContact,
+  shortTime,
+  siteLabel,
+} from './walletView.js';
+import { describeLockingScript } from './scriptReadout.js';
+import {
+  assertPassphraseConfirmation,
+  maximumSpendableSompi,
+  recoveryChallengeIndexes,
+  recoveryChallengeMatches,
+  sompiInputValue,
+} from './uiLogic.js';
+
+// NO FLAT FEE. A node prices a transaction by its compute mass, and the flat 10000 sompi this
+// used to send was roughly 25x under what mainnet demands - every send and every claim would
+// have died at broadcast with an error blaming the signature (see feeMass.js for the incident).
+// Each fee below is computed from the shape of the transaction actually being built.
+
+// localStorage as the injected storage the session keyring expects. JSON in/out; undefined
+// (not null) for a missing key, matching the extension's chrome.storage adapter.
+const storage = {
+  get: async (k) => { const v = localStorage.getItem(k); return v == null ? undefined : JSON.parse(v); },
+  set: async (k, v) => localStorage.setItem(k, JSON.stringify(v)),
+  remove: async (k) => localStorage.removeItem(k),
+};
+const kr = createSessionKeyring(storage, { persistUnlock: true });
+const roster = createVaultRoster(storage);
+
+const app = document.getElementById('app');
+const errorEl = document.getElementById('error');
+const $ = (id) => document.getElementById(id);
+let dapp = null;
+const showError = (e) => {
+  errorEl.textContent = String(e?.message || e);
+  errorEl.hidden = false;
+  requestAnimationFrame(() => {
+    errorEl.scrollIntoView({ block: 'center', behavior: 'auto' });
+    errorEl.focus({ preventScroll: true });
+  });
+};
+const clearError = () => {
+  errorEl.hidden = true;
+  errorEl.textContent = '';
+};
+
+// A visible error describes the previous attempt. Clear it as soon as the user starts the next
+// button or form attempt so stale failure copy cannot appear to describe the new operation.
+document.addEventListener('click', (event) => {
+  if (event.target.closest('button, a')) clearError();
+}, true);
+document.addEventListener('submit', clearError, true);
+
+// The public Covex product is dark-only. Keep the wallet on that same visual system even when a
+// browser or stale local preference asks for a light colour scheme.
+document.documentElement.dataset.theme = 'dark';
+document.documentElement.dataset.themePreference = 'dark';
+document.documentElement.style.colorScheme = 'dark';
+document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#05050a');
+try { localStorage.setItem('covex.wallet.theme.v1', 'dark'); } catch { /* private mode */ }
+
+document.querySelectorAll('[data-toggle-password]').forEach((button) => {
+  button.onclick = () => {
+    const input = $(button.dataset.togglePassword);
+    if (!input) return;
+    const show = input.type === 'password';
+    input.type = show ? 'text' : 'password';
+    button.textContent = show ? 'Hide' : 'Show';
+    button.setAttribute('aria-pressed', String(show));
+    input.focus({ preventScroll: true });
+  };
+});
+
+document.querySelectorAll('input[type="password"]').forEach((input) => {
+  const hint = document.createElement('small');
+  hint.className = 'caps-lock-hint';
+  hint.textContent = 'Caps Lock is on';
+  hint.hidden = true;
+  input.closest('.password-field')?.after(hint);
+  const update = (event) => { hint.hidden = !event.getModifierState?.('CapsLock'); };
+  input.addEventListener('keydown', update);
+  input.addEventListener('keyup', update);
+  input.addEventListener('blur', () => { hint.hidden = true; });
+});
+
+function confirmedPassphrase(passphraseId, confirmationId) {
+  const passphrase = $(passphraseId);
+  const confirmation = $(confirmationId);
+  confirmation.setCustomValidity('');
+  try {
+    return assertPassphraseConfirmation(passphrase.value, confirmation.value);
+  } catch (error) {
+    confirmation.setCustomValidity(error.message);
+    confirmation.reportValidity();
+    confirmation.focus({ preventScroll: true });
+    throw error;
+  }
+}
+
+for (const confirmationId of [
+  'create-pass-confirm', 'import-pass-confirm', 'import-hex-pass-confirm',
+  'replace-create-pass-confirm', 'replace-import-pass-confirm', 'replace-import-hex-pass-confirm',
+]) {
+  $(confirmationId).addEventListener('input', (event) => event.currentTarget.setCustomValidity(''));
+}
+
+function kasToSompi(text) {
+  const s = String(text ?? '').trim();
+  if (!/^\d+(\.\d{1,8})?$/.test(s)) throw new Error('Amount must be a plain KAS number with at most 8 decimals.');
+  const [whole, frac = ''] = s.split('.');
+  return BigInt(whole) * 100000000n + BigInt((frac + '00000000').slice(0, 8));
+}
+
+const SCREEN_HEADINGS = {
+  fresh: 'fresh-heading',
+  reveal: 'reveal-heading',
+  locked: 'locked-heading',
+  wallet: 'wallet-heading',
+};
+
+const FRESH_LEDE_FIRST = 'Keys stay on this device.';
+const FRESH_LEDE_EXTRA = 'This wallet is extra. Saved wallets stay on this device.';
+
+async function snapshotCurrentWallet(state = null) {
+  const current = state || await kr.getState().catch(() => null);
+  if (!current?.hasVault) return;
+  await roster.snapshotActive({ address: current.address || '' });
+}
+
+function startRename(wrap, row) {
+  const existing = wrap.querySelector('.rename-row');
+  if (existing) {
+    existing.remove();
+    return;
+  }
+  const form = document.createElement('form');
+  form.className = 'rename-row';
+  const input = document.createElement('input');
+  input.type = 'text';
+  input.maxLength = 40;
+  input.value = row.label;
+  input.setAttribute('aria-label', 'Wallet name');
+  input.autocomplete = 'off';
+  const save = document.createElement('button');
+  save.type = 'submit';
+  save.className = 'primary';
+  save.textContent = 'Save name';
+  form.append(input, save);
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    clearError();
+    try {
+      await roster.rename(row.id, input.value);
+      await refresh({ preserveError: true });
+    } catch (error) { showError(error); }
+  };
+  wrap.append(form);
+  input.focus({ preventScroll: true });
+}
+
+function renderSavedWalletRow(row, state) {
+  const wrap = document.createElement('article');
+  wrap.className = `saved-wallet-row${row.active ? ' is-active' : ''}`;
+  const title = document.createElement('strong');
+  title.textContent = row.label;
+  const meta = document.createElement('span');
+  meta.className = 'wallet-pick-meta';
+  meta.textContent = row.preview || (row.active ? 'This wallet' : 'Saved on this device');
+  if (row.active && state && !state.locked) {
+    const now = document.createElement('span');
+    now.className = 'wallet-pick-state';
+    now.textContent = 'Signed in';
+    meta.append(now);
+  }
+  const actions = document.createElement('div');
+  actions.className = 'saved-wallet-actions';
+  if (!row.active) {
+    const use = document.createElement('button');
+    use.type = 'button';
+    use.textContent = 'Switch';
+    use.onclick = () => { void switchWallet(row.id); };
+    actions.append(use);
+  }
+  const rename = document.createElement('button');
+  rename.type = 'button';
+  rename.className = 'ghost';
+  rename.textContent = 'Rename';
+  rename.onclick = () => startRename(wrap, row);
+  actions.append(rename);
+  const remove = document.createElement('button');
+  remove.type = 'button';
+  remove.className = 'ghost';
+  remove.textContent = 'Remove';
+  remove.onclick = () => askRemoveWallet(row);
+  actions.append(remove);
+  wrap.append(title, meta, actions);
+  return wrap;
+}
+
+async function renderRoster(state) {
+  const list = await roster.list();
+  const lockedList = $('wallet-roster');
+  const lockedLabel = $('unlock-wallet-label');
+  const saved = $('saved-wallets');
+  const resumeRow = $('resume-saved-row');
+  const addLocked = $('add-wallet-locked');
+  const addTools = $('add-wallet');
+  const atCap = list.length >= MAX_WALLETS;
+  const active = list.find((row) => row.active);
+  const switchName = $('wallet-switch-name');
+  if (switchName) switchName.textContent = active ? active.label : 'Wallet';
+  const switchBtn = $('wallet-switch');
+  if (switchBtn) switchBtn.setAttribute('aria-label', `${active ? active.label : 'Wallet'}. Switch wallet`);
+  const freshLede = document.querySelector('[data-when="fresh"] .onboarding-lede');
+
+  // grokbot3 CS-30 R2: the line, the Log in button and the switch rows each name the wallet they act on.
+  const unlockSubmit = $('unlock-submit');
+  if (lockedLabel) {
+    if (state?.hasVault && active) {
+      lockedLabel.hidden = false;
+      lockedLabel.textContent = `Log in to ${active.label} with its passphrase.`;
+    } else {
+      lockedLabel.hidden = true;
+      lockedLabel.textContent = '';
+    }
+  }
+  if (unlockSubmit) unlockSubmit.textContent = state?.hasVault && active ? `Log in to ${active.label}` : 'Log in';
+
+  if (lockedList) {
+    lockedList.textContent = '';
+    const others = list.filter((row) => !row.active);
+    if (state?.hasVault && others.length) {
+      lockedList.hidden = false;
+      const head = document.createElement('p');
+      head.className = 'wallet-roster-head';
+      head.textContent = others.length === 1 ? 'Or use the other wallet on this device' : 'Or use another wallet on this device';
+      lockedList.append(head);
+      for (const row of others) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'ghost wallet-pick';
+        const name = document.createElement('span');
+        name.textContent = `Switch to ${row.label}`;
+        const meta = document.createElement('span');
+        meta.className = 'wallet-pick-meta';
+        meta.textContent = row.preview || 'Saved on this device';
+        button.append(name, meta);
+        button.onclick = () => { void switchWallet(row.id); };
+        lockedList.append(button);
+      }
+    } else {
+      lockedList.hidden = true;
+    }
+  }
+
+  if (saved) {
+    saved.textContent = '';
+    for (const row of list) saved.append(renderSavedWalletRow(row, state));
+  }
+
+  if (resumeRow) resumeRow.hidden = !(app.dataset.screen === 'fresh' && list.length > 0);
+  if (addLocked) addLocked.hidden = atCap;
+  if (addTools) addTools.hidden = atCap || !state?.hasVault;
+  if (freshLede) freshLede.textContent = list.length ? FRESH_LEDE_EXTRA : FRESH_LEDE_FIRST;
+}
+
+let pendingRemove = null;
+
+function askRemoveWallet(row) {
+  pendingRemove = row;
+  const copy = $('remove-wallet-copy');
+  if (copy) {
+    copy.textContent = `Remove ${row.label} from this browser? The encrypted copy is deleted here. You still need the written recovery phrase to use it again.`;
+  }
+  const dialog = $('remove-wallet-confirm');
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else if (window.confirm(copy?.textContent || 'Remove this wallet from this browser?')) {
+    void confirmRemoveWallet();
+  }
+}
+
+async function confirmRemoveWallet() {
+  const row = pendingRemove;
+  pendingRemove = null;
+  try { $('remove-wallet-confirm')?.close(); } catch { /* already closed */ }
+  if (!row) return;
+  clearError();
+  try {
+    if (row.active) {
+      dapp.cancelPendingForWalletChange();
+      await kr.forgetWallet({ confirm: true });
+      await roster.remove(row.id);
+      await kr.lock();
+      const next = await kr.getState();
+      await refresh({ state: next, focusScreen: next.hasVault ? 'locked' : 'fresh' });
+      return;
+    }
+    await roster.remove(row.id);
+    await refresh();
+  } catch (error) { showError(error); }
+}
+
+async function switchWallet(id) {
+  clearError();
+  try {
+    await snapshotCurrentWallet();
+    dapp.cancelPendingForWalletChange();
+    await kr.lock();
+    await roster.activate(id);
+    await refresh({ focusScreen: 'locked' });
+  } catch (error) { showError(error); }
+}
+
+async function beginAddWallet() {
+  clearError();
+  try {
+    const state = await kr.getState();
+    if (state.hasVault) {
+      await snapshotCurrentWallet(state);
+      dapp.cancelPendingForWalletChange();
+      await kr.lock();
+      await roster.parkActiveForAdd();
+    }
+    activateSetupTab('create');
+    await refresh({ focusScreen: 'fresh' });
+  } catch (error) { showError(error); }
+}
+
+async function resumeSavedWallets() {
+  clearError();
+  try {
+    await roster.restoreIfEmpty();
+    await refresh({ focusScreen: 'locked' });
+  } catch (error) { showError(error); }
+}
+
+function focusScreenHeading(screen) {
+  requestAnimationFrame(() => {
+    // The approval sheet owns focus while it is open. Moving focus behind an aria-modal dialog
+    // would strand keyboard and screen-reader users even though the underlying screen changed.
+    if (!$('dapp-request')?.hidden) return;
+    const heading = $(SCREEN_HEADINGS[screen]);
+    if (!heading) return;
+    window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+    heading.focus({ preventScroll: true });
+  });
+}
+
+// The keyring checks idle expiry on state reads, but a standalone wallet may have no peer or API
+// traffic. Poll only while it is unlocked, with a bounded cadence that remains useful for the
+// shortest setting without becoming a hot loop. getState is intentionally non-touching: checking
+// the deadline must never extend it. Foreground lifecycle events run the same check immediately
+// because background tabs can have timers throttled by the browser.
+const AUTO_LOCK_WATCHDOG_MIN_MS = 2_000;
+const AUTO_LOCK_WATCHDOG_MAX_MS = 15_000;
+let autoLockWatchdogId = null;
+let autoLockCheckRunning = false;
+
+function autoLockWatchdogDelay(state) {
+  const minutes = Number(state?.settings?.autoLockMinutes);
+  if (!Number.isFinite(minutes) || minutes <= 0) return null;
+  return Math.max(
+    AUTO_LOCK_WATCHDOG_MIN_MS,
+    Math.min(AUTO_LOCK_WATCHDOG_MAX_MS, Math.floor(minutes * 60_000 / 4)),
+  );
+}
+
+function scheduleAutoLockWatchdog(state) {
+  if (autoLockWatchdogId !== null) clearTimeout(autoLockWatchdogId);
+  autoLockWatchdogId = null;
+  if (state?.locked) return;
+  const delay = autoLockWatchdogDelay(state);
+  if (delay === null) return;
+  autoLockWatchdogId = setTimeout(() => { void enforceAutoLock(); }, delay);
+}
+
+async function refresh({ state: knownState = null, focusScreen = null, preserveError = false } = {}) {
+  if (!preserveError) clearError();
+  try {
+    const state = knownState || await kr.getState();
+    if (!state.hasVault) {
+      stopBalancePoll();
+      app.dataset.screen = 'fresh';
+    } else if (state.locked) {
+      stopBalancePoll();
+      app.dataset.screen = 'locked';
+    }
+    else {
+      app.dataset.screen = 'wallet';
+      // The bridge card renders only for a DIRECT visit. window.opener is a poor test for that
+      // (it dies when the opening tab closes, and a reconnect from a fresh tab has none), so the
+      // real signal is whether a site is actually in conversation with this wallet. connect.js
+      // also hides the card the moment a first message arrives.
+      $('standalone-hint').hidden = !!(dapp && dapp.isHosted && dapp.isHosted());
+      $('address').textContent = middleTruncate(state.address, 14, 10);
+      $('address').dataset.open = 'false';
+      $('address').dataset.full = state.address;
+      $('address').title = state.address;
+      setReceiveAddress(state.address);
+      $('history-explorer').href = `https://explorer.kaspa.org/addresses/${state.address}`;
+      renderConnectedSites();
+      renderAddressBook();
+      if (historyAddress !== state.address) void loadHistory(state.address);
+      paintReceiveQr();
+      syncAutolockSelect(state.settings.autoLockMinutes);
+      if (!app.dataset.activeWalletView) activateWalletView('portfolio');
+      startBalancePoll(state.address);
+      loadBalance(state.address, { quiet: true });
+    }
+    if (state.hasVault) await snapshotCurrentWallet(state);
+    await renderRoster(state);
+    // Any wallet state change can change whether a waiting dapp request is answerable. Render it
+    // after the non-touching state read so an idle lock is visible in the approval immediately.
+    dapp?.refreshRequests();
+    scheduleAutoLockWatchdog(state);
+    if (focusScreen) focusScreenHeading(focusScreen);
+    return state;
+  } catch (e) { showError(e); }
+}
+
+async function enforceAutoLock() {
+  if (autoLockCheckRunning) return;
+  autoLockCheckRunning = true;
+  try {
+    const previousScreen = app.dataset.screen;
+    const state = await kr.getState();
+    const lockedNow = previousScreen === 'wallet' && state.locked;
+    if (lockedNow) {
+      await refresh({ state, focusScreen: 'locked', preserveError: true });
+    } else {
+      scheduleAutoLockWatchdog(state);
+    }
+  } catch {
+    // A background check must not replace a user-facing action with a transient storage error.
+    autoLockWatchdogId = setTimeout(() => { void enforceAutoLock(); }, AUTO_LOCK_WATCHDOG_MAX_MS);
+  } finally {
+    autoLockCheckRunning = false;
+  }
+}
+
+const BALANCE_POLL_MS = 8_000;
+let balancePollId = null;
+let balancePollAddress = '';
+
+function stopBalancePoll() {
+  if (balancePollId !== null) clearInterval(balancePollId);
+  balancePollId = null;
+  balancePollAddress = '';
+}
+
+function startBalancePoll(address) {
+  const next = String(address || '');
+  if (!next) {
+    stopBalancePoll();
+    return;
+  }
+  if (balancePollId !== null && balancePollAddress === next) return;
+  stopBalancePoll();
+  balancePollAddress = next;
+  balancePollId = setInterval(() => {
+    if (app.dataset.screen !== 'wallet') return;
+    void loadBalance(next, { quiet: true });
+  }, BALANCE_POLL_MS);
+}
+
+function stampBalanceLive(ok) {
+  const el = $('balance-live');
+  if (!el) return;
+  el.hidden = false;
+  el.dataset.state = ok ? 'live' : 'stale';
+  const clock = new Date();
+  const hh = String(clock.getHours()).padStart(2, '0');
+  const mm = String(clock.getMinutes()).padStart(2, '0');
+  const ss = String(clock.getSeconds()).padStart(2, '0');
+  el.lastChild.textContent = ok ? `Updated ${hh}:${mm}:${ss}` : 'Balance unavailable';
+}
+
+let lastBalanceSompi = null;
+
+/** Big number plus a smaller unit, and the same amount in the Assets row. */
+function paintBalance(sompi) {
+  const num = document.createElement('span');
+  num.className = 'balance-num';
+  num.textContent = formatKas(sompi, { unit: false });
+  const unit = document.createElement('span');
+  unit.className = 'balance-unit';
+  unit.textContent = 'KAS';
+  $('balance').replaceChildren(num, unit);
+  $('asset-kas-amount').textContent = formatKas(sompi);
+}
+
+
+// grokbot3 CC-13: older sends returned change to the KIP-22 hidden-key address, which the balance,
+// MAX, coin count and Send never read, so that KAS looked gone. Read every address this wallet
+// spends from, and tag each coin with its script kind so the keyring signs it the right way.
+async function walletAddresses(state) {
+  const s = state || await kr.getState();
+  try { return [...new Set([s.address, ...(await kr.spendAddresses())])].filter(Boolean); } catch { return [s.address]; }
+}
+async function walletSpendUtxos(state) {
+  const s = state || await kr.getState();
+  const addrs = await walletAddresses(s);
+  const lists = await Promise.all(addrs.map(async (a) => (await fetchAddressUtxos(a, 'mainnet'))
+    .map((u) => ({ ...u, scriptKind: s.kip22Address && a === s.kip22Address && a !== s.address ? 'kip22' : 'p2pk' }))));
+  return lists.flat();
+}
+async function loadBalance(address, { quiet = false } = {}) {
+  if (!quiet) $('quick-refresh').disabled = true;
+  $('balance').setAttribute('aria-busy', 'true');
+  try {
+    let addrs = [address];
+    try { const st = await kr.getState(); if (st.address === address) addrs = await walletAddresses(st); } catch { /* locked: this address only */ }
+    const parts = await Promise.all(addrs.map((a) => fetchAddressBalanceSompi(a, 'mainnet')));
+    const sompi = parts.reduce((t, x) => t + BigInt(String(x)), 0n);
+    const exactBalance = BigInt(String(sompi));
+    $('balance').dataset.state = 'ready';
+    paintBalance(exactBalance);
+    if (lastBalanceSompi !== null && lastBalanceSompi !== exactBalance) void loadHistory(address, { quiet: true });
+    lastBalanceSompi = exactBalance;
+    $('send-available').textContent = `${sompiInputValue(exactBalance)} KAS`;
+    stampBalanceLive(true);
+  } catch {
+    $('balance').dataset.state = 'unknown';
+    $('balance').textContent = 'Unavailable';
+    $('asset-kas-amount').textContent = 'Unavailable';
+    $('send-available').textContent = 'Unavailable';
+    stampBalanceLive(false);
+  } finally {
+    $('balance').removeAttribute('aria-busy');
+    if (!quiet) $('quick-refresh').disabled = false;
+  }
+}
+
+// ── create / import / reveal ──────────────────────────────────────────────────
+
+/** Render the one-time write-down screen. Shared by both create paths (a fresh wallet, and one
+ *  that replaces an existing wallet) so they can never show the words differently. */
+let pendingRecoveryWords = null;
+let pendingRecoveryIndexes = [];
+let pendingRecoveryPassphrase = null;
+let pendingRecoveryReplacesVault = false;
+let recoveryCommitInFlight = false;
+
+let pendingRecoveryAlreadyPersisted = false;
+
+/** Which part of the one-time recovery screen is showing; the step rail reads it. */
+function setRevealStage(stage) {
+  const section = document.querySelector('[data-when="reveal"]');
+  if (section) section.dataset.stage = stage;
+}
+function showRecoveryWords(mnemonic, passphrase, { replaceExisting = false, alreadyPersisted = false } = {}) {
+  pendingRecoveryWords = String(mnemonic).trim().split(/\s+/);
+  pendingRecoveryIndexes = [];
+  pendingRecoveryPassphrase = passphrase;
+  pendingRecoveryReplacesVault = replaceExisting;
+  pendingRecoveryAlreadyPersisted = alreadyPersisted;
+  revealShown = false;
+  renderRevealGrid($('reveal-words'), pendingRecoveryWords, false);
+  $('reveal-toggle').textContent = 'Reveal words';
+  $('reveal-toggle').setAttribute('aria-pressed', 'false');
+  $('reveal-ack').disabled = true;
+  $('reveal-write-stage').hidden = false;
+  $('reveal-verify-stage').hidden = true;
+  $('reveal-ack').checked = false;
+  $('reveal-start-verify').disabled = true;
+  $('reveal-check').hidden = false;
+  $('reveal-done').hidden = true;
+  $('reveal-done').disabled = false;
+  $('reveal-check-status').classList.remove('is-error');
+  setRevealStage('write');
+  app.dataset.screen = 'reveal';
+  focusScreenHeading('reveal');
+}
+$('create-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    const passphrase = confirmedPassphrase('create-pass', 'create-pass-confirm');
+    // Persist immediately so a refresh shows Log in, not a blank Welcome. The words still
+    // appear once here; write them down before you leave this screen.
+    const { mnemonic, address } = await kr.create(passphrase);
+    await roster.snapshotActive({ address });
+    $('create-pass').value = '';
+    $('create-pass-confirm').value = '';
+    showRecoveryWords(mnemonic, passphrase, { alreadyPersisted: true });
+  } catch (e) { showError(e); }
+};
+let revealShown = false;
+$('reveal-toggle').onclick = () => {
+  if (!pendingRecoveryWords) return;
+  revealShown = !revealShown;
+  renderRevealGrid($('reveal-words'), pendingRecoveryWords, revealShown);
+  $('reveal-toggle').textContent = revealShown ? 'Hide words' : 'Reveal words';
+  $('reveal-toggle').setAttribute('aria-pressed', String(revealShown));
+  if (revealShown) $('reveal-ack').disabled = false;
+};
+$('reveal-copy').onclick = () => {
+  const dialog = $('reveal-copy-confirm');
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+};
+$('reveal-copy-no').onclick = () => { $('reveal-copy-confirm').close(); };
+$('reveal-copy-yes').onclick = async () => {
+  $('reveal-copy-confirm').close();
+  if (!pendingRecoveryWords) return;
+  try {
+    await navigator.clipboard.writeText(pendingRecoveryWords.join(' '));
+    $('reveal-copy').textContent = 'Copied';
+    setTimeout(() => { $('reveal-copy').textContent = 'Copy'; }, 2500);
+  } catch { showError(new Error('Copy failed. Write the words down from the grid instead.')); }
+};
+$('reveal-ack').onchange = (ev) => { $('reveal-start-verify').disabled = !ev.target.checked; };
+$('reveal-start-verify').onclick = () => {
+  clearError();
+  try {
+    if (!pendingRecoveryWords) throw new Error('The recovery phrase is no longer available.');
+    pendingRecoveryIndexes = recoveryChallengeIndexes(pendingRecoveryWords.length);
+    const fields = $('reveal-challenges');
+    renderConfirmGrid(fields, pendingRecoveryWords.length, pendingRecoveryIndexes, {
+      wordlist: BIP39_ENGLISH,
+      onEnter: () => $('reveal-check').click(),
+    });
+    $('reveal-write-stage').hidden = true;
+    $('reveal-verify-stage').hidden = false;
+    const [a, b, c] = pendingRecoveryIndexes.map((i) => i + 1);
+    $('reveal-check-status').textContent = `Type words ${a}, ${b} and ${c} from your written copy. This proves the copy can restore the wallet.`;
+    $('reveal-check-status').classList.remove('is-error', 'is-ok');
+    setRevealStage('check');
+    requestAnimationFrame(() => fields.querySelector('input')?.focus());
+  } catch (error) { showError(error); }
+};
+$('reveal-show-again').onclick = () => {
+  setRevealStage('write');
+  $('reveal-verify-stage').hidden = true;
+  $('reveal-write-stage').hidden = false;
+  $('reveal-check').hidden = false;
+  $('reveal-done').hidden = true;
+  focusScreenHeading('reveal');
+};
+$('reveal-check').onclick = () => {
+  const answers = [...$('reveal-challenges').querySelectorAll('input')].map((input) => input.value);
+  const results = challengeResults(pendingRecoveryWords, pendingRecoveryIndexes, answers);
+  markConfirmGrid($('reveal-challenges'), results);
+  if (!recoveryChallengeMatches(pendingRecoveryWords, pendingRecoveryIndexes, answers)) {
+    const wrong = pendingRecoveryIndexes.filter((_, k) => results[k] !== 'ok').map((i) => i + 1);
+    $('reveal-check-status').textContent = wrong.length === 1
+      ? `Word ${wrong[0]} does not match. Check your written copy and try again.`
+      : `Words ${wrong.slice(0, -1).join(', ')} and ${wrong[wrong.length - 1]} do not match. Check your written copy and try again.`;
+    $('reveal-check-status').classList.add('is-error');
+    return;
+  }
+  $('reveal-check-status').textContent = 'Backup checked. Your written copy matches this wallet.';
+  $('reveal-check-status').classList.remove('is-error');
+  $('reveal-check-status').classList.add('is-ok');
+  setRevealStage('done');
+  $('reveal-check').hidden = true;
+  $('reveal-done').hidden = false;
+  $('reveal-done').focus();
+};
+$('reveal-done').onclick = async () => {
+  if (recoveryCommitInFlight) return;
+  clearError();
+  const done = $('reveal-done');
+  // Capture every input before the first await. A successful first tap clears the globals, and a
+  // queued second tap must never turn that cleanup into a null-passphrase replacement attempt.
+  const mnemonic = pendingRecoveryWords?.join(' ') || '';
+  const passphrase = pendingRecoveryPassphrase;
+  const replacesVault = pendingRecoveryReplacesVault;
+  const alreadyPersisted = pendingRecoveryAlreadyPersisted;
+  recoveryCommitInFlight = true;
+  done.disabled = true;
+  try {
+    if (!mnemonic || !passphrase) {
+      throw new Error('The recovery setup expired. Create the wallet again.');
+    }
+    if (!alreadyPersisted) {
+      if (replacesVault) {
+        dapp.cancelPendingForWalletChange();
+        await kr.replaceMnemonic(mnemonic, passphrase, { confirm: true });
+      }
+      else await kr.importMnemonic(mnemonic, passphrase);
+    }
+    await kr.rememberUntilLogout();
+    await snapshotCurrentWallet();
+    $('reveal-words').innerHTML = '';
+    $('reveal-challenges').textContent = '';
+    pendingRecoveryWords = null;
+    pendingRecoveryIndexes = [];
+    pendingRecoveryPassphrase = null;
+    pendingRecoveryReplacesVault = false;
+    pendingRecoveryAlreadyPersisted = false;
+    await refresh({ focusScreen: 'wallet' });
+  } catch (error) {
+    done.disabled = false;
+    showError(error);
+  } finally {
+    recoveryCommitInFlight = false;
+  }
+};
+
+// ── setup forms: recovery-word grid and passphrase hints (UI only) ──
+let restorePhraseOk = false;
+let passOk = null;
+const restoreGrid = mountPhraseGrid({
+  grid: $('import-grid'),
+  lengthSelect: $('import-length'),
+  lengthButtons: $('import-length-choice'),
+  lengthNote: $('import-length-note'),
+  toggle: $('import-toggle'),
+  clear: $('import-clear'),
+  suggest: $('import-suggest'),
+  status: $('import-phrase-status'),
+  wordlist: BIP39_ENGLISH,
+  isValidMnemonic,
+  onChange: (st) => { restorePhraseOk = st.ok; updateSetupForms(); },
+});
+function wirePassHints(prefix) {
+  const pass = $(`${prefix}-pass`);
+  const confirm = $(`${prefix}-pass-confirm`);
+  const show = () => {
+    const h = passphraseHint(pass.value);
+    const m = matchHint(pass.value, confirm.value);
+    $(`${prefix}-pass-hint`).textContent = h.text;
+    $(`${prefix}-pass-hint`).dataset.level = h.level;
+    $(`${prefix}-match-hint`).textContent = m.text;
+    $(`${prefix}-match-hint`).dataset.level = confirm.value ? (m.ok ? 'strong' : 'short') : 'empty';
+    updateSetupForms();
+  };
+  pass.addEventListener('input', show);
+  confirm.addEventListener('input', show);
+  return () => passphraseHint(pass.value).ok && pass.value === confirm.value;
+}
+passOk = { create: wirePassHints('create'), import: wirePassHints('import'), 'import-hex': wirePassHints('import-hex') };
+function updateSetupForms() {
+  if (!passOk) return;
+  $('create-submit').disabled = !passOk.create();
+  $('import-submit').disabled = !(restorePhraseOk && passOk.import());
+  $('import-hex-submit').disabled = !(/^(0x)?[0-9a-f]{64}$/i.test($('import-hex').value.trim()) && passOk['import-hex']());
+}
+$('import-hex').addEventListener('input', updateSetupForms);
+updateSetupForms();
+// The grid hands the import handler exactly one string: trimmed, lowercased, single spaces.
+$('import-form').addEventListener('submit', () => { $('import-mnemonic').value = restoreGrid.phrase(); }, { capture: true });
+// Leaving the setup screen clears every typed word from the page.
+new MutationObserver(() => {
+  if (app.dataset.screen !== 'fresh') { restoreGrid.clear(); $('import-mnemonic').value = ''; }
+  for (const prefix of ['create', 'import', 'import-hex']) $(`${prefix}-pass`).dispatchEvent(new Event('input'));
+  updateSetupForms();
+}).observe(app, { attributes: true, attributeFilter: ['data-screen'] });
+$('import-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    const passphrase = confirmedPassphrase('import-pass', 'import-pass-confirm');
+    const imported = await kr.importMnemonic($('import-mnemonic').value, passphrase);
+    await kr.rememberUntilLogout();
+    await roster.snapshotActive({ address: imported.address });
+    $('import-mnemonic').value = '';
+    $('import-pass').value = '';
+    $('import-pass-confirm').value = '';
+    await refresh({ focusScreen: 'wallet' });
+  } catch (e) { showError(e); }
+};
+
+$('import-hex-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    const passphrase = confirmedPassphrase('import-hex-pass', 'import-hex-pass-confirm');
+    const importedHex = await kr.importHex($('import-hex').value, passphrase);
+    await kr.rememberUntilLogout();
+    await roster.snapshotActive({ address: importedHex.address });
+    $('import-hex').value = '';
+    $('import-hex-pass').value = '';
+    $('import-hex-pass-confirm').value = '';
+    await refresh({ focusScreen: 'wallet' });
+  } catch (e) { showError(e); }
+};
+
+// ── lock / unlock / copy ──────────────────────────────────────────────────────
+$('unlock-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    await kr.unlock($('unlock-pass').value);
+    await kr.rememberUntilLogout();
+    $('unlock-pass').value = '';
+    await refresh({ focusScreen: 'wallet' });
+  } catch (e) { showError(e); }
+};
+$('lock-now').onclick = () => {
+  clearError();
+  const dialog = $('lock-confirm');
+  if (typeof dialog.showModal === 'function') dialog.showModal();
+  else if (window.confirm('Log out? You will need your passphrase to open this wallet again.')) {
+    void kr.lock().then(() => refresh({ focusScreen: 'locked' }));
+  }
+};
+$('lock-confirm-yes').onclick = async () => {
+  $('lock-confirm').close();
+  await kr.lock();
+  await refresh({ focusScreen: 'locked' });
+};
+$('settings-lock').onclick = () => { $('lock-now').click(); };
+$('lock-confirm-no').onclick = () => { $('lock-confirm').close(); };
+$('add-wallet').onclick = () => { void beginAddWallet(); };
+$('add-wallet-locked').onclick = () => { void beginAddWallet(); };
+$('resume-saved').onclick = () => { void resumeSavedWallets(); };
+$('remove-wallet-yes').onclick = () => { void confirmRemoveWallet(); };
+$('remove-wallet-no').onclick = () => {
+  pendingRemove = null;
+  try { $('remove-wallet-confirm').close(); } catch { /* already closed */ }
+};
+
+// ── replace the stored wallet (from the LOCKED screen) ────────────────────────
+// The confirmation checkbox is the gate: the forms stay hidden until it is ticked, and the
+// keyring itself refuses replacement without an explicit confirm, so neither half can do this
+// alone. Replacement is permanent and the copy says so rather than implying a recycle bin.
+const replaceAck = $('replace-ack');
+const replaceActions = $('replace-actions');
+replaceAck.onchange = () => { replaceActions.hidden = !replaceAck.checked; };
+
+$('replace-create-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    const passphrase = confirmedPassphrase('replace-create-pass', 'replace-create-pass-confirm');
+    if (!replaceAck.checked) throw new Error('Tick the confirmation first.');
+    // Keep the current vault intact until the replacement phrase has been written and verified.
+    // A reload here returns to the original locked wallet instead of erasing it mid-onboarding.
+    const mnemonic = generateWalletMnemonic(24);
+    $('replace-create-pass').value = '';
+    $('replace-create-pass-confirm').value = '';
+    showRecoveryWords(mnemonic, passphrase, { replaceExisting: true });
+  } catch (e) { showError(e); }
+};
+
+let replaceImportInFlight = false;
+$('replace-import-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (replaceImportInFlight) return;
+  clearError();
+  const submit = $('replace-import-submit');
+  replaceImportInFlight = true;
+  submit.disabled = true;
+  try {
+    if (!replaceAck.checked) throw new Error('Tick the confirmation first.');
+    const mnemonic = $('replace-import-mnemonic').value;
+    if (!isValidMnemonic(mnemonic)) {
+      throw new Error('The recovery phrase is invalid. The existing wallet was not erased.');
+    }
+    const passphrase = confirmedPassphrase('replace-import-pass', 'replace-import-pass-confirm');
+    dapp.cancelPendingForWalletChange();
+    const replaced = await kr.replaceMnemonic(mnemonic, passphrase, { confirm: true });
+    await kr.rememberUntilLogout();
+    await roster.snapshotActive({ address: replaced.address });
+    $('replace-import-mnemonic').value = '';
+    $('replace-import-pass').value = '';
+    $('replace-import-pass-confirm').value = '';
+    await refresh({ focusScreen: 'wallet' });
+  } catch (e) {
+    showError(e);
+  } finally {
+    replaceImportInFlight = false;
+    submit.disabled = false;
+  }
+};
+
+let replaceImportHexInFlight = false;
+$('replace-import-hex-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  if (replaceImportHexInFlight) return;
+  clearError();
+  const submit = $('replace-import-hex-submit');
+  replaceImportHexInFlight = true;
+  submit.disabled = true;
+  try {
+    if (!replaceAck.checked) throw new Error('Tick the confirmation first.');
+    const passphrase = confirmedPassphrase('replace-import-hex-pass', 'replace-import-hex-pass-confirm');
+    dapp.cancelPendingForWalletChange();
+    const replacedHex = await kr.replaceHex($('replace-import-hex').value, passphrase, { confirm: true });
+    await kr.rememberUntilLogout();
+    await roster.snapshotActive({ address: replacedHex.address });
+    $('replace-import-hex').value = '';
+    $('replace-import-hex-pass').value = '';
+    $('replace-import-hex-pass-confirm').value = '';
+    await refresh({ focusScreen: 'wallet' });
+  } catch (e) {
+    showError(e);
+  } finally {
+    replaceImportHexInFlight = false;
+    submit.disabled = false;
+  }
+};
+// gb3wallet: receive shows the address on one line (middle truncated, tap for the full value) and
+// can ask for an amount. The QR and the payment link are built here in the browser as a plain
+// kaspa: URI, so any Kaspa wallet can pay it. Nothing leaves the page.
+function receiveFull() { return $('receive-address-full').dataset.full || $('address').dataset.full || ''; }
+function setReceiveAddress(address) {
+  const code = $('receive-address-full');
+  code.dataset.full = address;
+  const open = $('receive-address-toggle').getAttribute('aria-expanded') === 'true';
+  code.textContent = open ? address : middleTruncate(address, 14, 10);
+}
+function receiveAmountSompi(raw) {
+  const t = String(raw || '').trim().replace(',', '.');
+  if (!t) return null;
+  if (!/^\d{1,11}(\.\d{0,8})?$/.test(t)) return NaN;
+  const [w, f = ''] = t.split('.');
+  const v = BigInt(w) * 100000000n + BigInt((f + '00000000').slice(0, 8));
+  return v > 0n ? v : null;
+}
+function sompiToKasText(v) {
+  const w = v / 100000000n; const f = (v % 100000000n).toString().padStart(8, '0').replace(/0+$/, '');
+  return f ? `${w}.${f}` : `${w}`;
+}
+function receiveUri() {
+  const address = receiveFull();
+  const amt = receiveAmountSompi($('receive-amount').value);
+  if (!address) return { uri: '', amt };
+  if (typeof amt === 'bigint') return { uri: `${address}?amount=${sompiToKasText(amt)}`, amt };
+  return { uri: address, amt };
+}
+function paintReceiveQr() {
+  const { uri, amt } = receiveUri();
+  if (!uri) return;
+  const input = $('receive-amount');
+  const note = $('receive-qr-note');
+  if (Number.isNaN(amt)) {
+    input.setAttribute('aria-invalid', 'true');
+    note.textContent = 'Type the amount as a number, such as 1.5. Up to 8 decimals.';
+    note.dataset.level = 'warn';
+  } else {
+    input.removeAttribute('aria-invalid');
+    note.dataset.level = '';
+    note.textContent = typeof amt === 'bigint'
+      ? `Asks for ${sompiToKasText(amt)} KAS. Any Kaspa wallet can scan this.`
+      : 'Any Kaspa wallet can scan this to pay you.';
+  }
+  try { renderReceiveQr($('receive-qr'), Number.isNaN(amt) ? receiveFull() : uri); } catch (e) { showError(e); }
+  $('copy-receive-link').hidden = typeof amt !== 'bigint';
+}
+$('receive-amount').addEventListener('input', paintReceiveQr);
+$('receive-address-toggle').onclick = () => {
+  const btn = $('receive-address-toggle');
+  const open = btn.getAttribute('aria-expanded') !== 'true';
+  btn.setAttribute('aria-expanded', String(open));
+  btn.title = open ? 'Tap to shorten' : 'Tap to show the full address';
+  setReceiveAddress(receiveFull());
+};
+$('address').addEventListener('click', () => {
+  const el = $('address'); const full = el.dataset.full || '';
+  if (!full) return;
+  const open = el.dataset.open !== 'true';
+  el.dataset.open = String(open);
+  el.textContent = open ? full : middleTruncate(full, 14, 10);
+});
+$('copy-receive-link').onclick = async () => {
+  try {
+    const { uri, amt } = receiveUri();
+    if (typeof amt !== 'bigint') return;
+    await navigator.clipboard.writeText(uri);
+    const b = $('copy-receive-link'); const t = b.textContent; b.textContent = 'Copied';
+    $('wallet-action-status').textContent = 'Payment link copied.';
+    setTimeout(() => { b.textContent = t; }, 1200);
+  } catch (e) { showError(e); }
+};
+
+async function copyReceiveAddress(button = $('copy-addr')) {
+  await navigator.clipboard.writeText($('address').dataset.full || receiveFull());
+  const label = button.querySelector('span:last-child');
+  const target = label || button;
+  const initial = target.textContent;
+  target.textContent = 'Copied';
+  $('wallet-action-status').textContent = 'Receive address copied.';
+  setTimeout(() => { target.textContent = initial; }, 1200);
+}
+
+$('copy-addr').onclick = () => copyReceiveAddress().catch(showError);
+$('copy-receive-full').onclick = () => copyReceiveAddress($('copy-receive-full')).catch(showError);
+$('share-receive').onclick = async () => {
+  clearError();
+  const { uri } = receiveUri();
+  const address = uri || receiveFull();
+  try {
+    if (typeof navigator.share === 'function') {
+      await navigator.share({ title: 'Covex Wallet receive address', text: address });
+      $('wallet-action-status').textContent = 'Receive address shared.';
+      return;
+    }
+    await copyReceiveAddress($('share-receive'));
+  } catch (error) {
+    if (error?.name !== 'AbortError') showError(error);
+  }
+};
+
+function activateWalletView(name, { focus = false, scroll = false } = {}) {
+  const view = document.querySelector(`[data-wallet-view="${name}"]`);
+  const tab = document.querySelector(`[data-wallet-tab="${name}"]`);
+  if (!view || !tab) return;
+  app.dataset.activeWalletView = name;
+  document.querySelectorAll('.wallet-view[data-wallet-view]').forEach((panel) => {
+    panel.hidden = panel !== view;
+  });
+  document.querySelectorAll('[data-wallet-tab]').forEach((item) => {
+    const selected = item === tab;
+    item.classList.toggle('is-active', selected);
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+  });
+  if (scroll) {
+    const top = view.getBoundingClientRect().top + window.scrollY - 14;
+    // Keep the phone tab bar stable while switching sections. Chromium can briefly composite
+    // fixed children against a horizontally shifted smooth-scroll layer, which made the first
+    // tabs disappear during a transition even though the page itself stayed at x=0.
+    window.scrollTo({ top, left: 0, behavior: 'auto' });
+  }
+  if (focus) setTimeout(() => tab.focus({ preventScroll: true }), 180);
+  if (name === 'tools') {
+    renderConnectedSites();
+    void loadCoinCount();
+  }
+}
+
+const walletTabs = [...document.querySelectorAll('[data-wallet-tab]')];
+walletTabs.forEach((tab, index) => {
+  tab.onclick = () => activateWalletView(tab.dataset.walletTab, { scroll: true });
+  tab.onkeydown = (event) => {
+    if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+    event.preventDefault();
+    const direction = event.key === 'ArrowRight' ? 1 : -1;
+    const next = walletTabs[(index + direction + walletTabs.length) % walletTabs.length];
+    activateWalletView(next.dataset.walletTab, { focus: true });
+  };
+});
+
+$('quick-receive').onclick = () => activateWalletView('receive', { scroll: true, focus: true });
+$('quick-send').onclick = () => {
+  activateWalletView('send', { scroll: true });
+  setTimeout(() => $('send-to').focus({ preventScroll: true }), 250);
+};
+$('quick-refresh').onclick = async () => {
+  clearError();
+  try {
+    const state = await kr.getState();
+    await Promise.all([loadBalance(state.address), loadHistory(state.address)]);
+    $('wallet-action-status').textContent = 'Balance and activity refreshed.';
+  } catch (e) { showError(e); }
+};
+
+// ── send ──────────────────────────────────────────────────────────────────────
+$('paste-send-address').onclick = async () => {
+  clearError();
+  try {
+    if (!navigator.clipboard?.readText) throw new Error('Clipboard reading is unavailable in this browser.');
+    $('send-to').value = (await navigator.clipboard.readText()).trim();
+    $('send-to').focus({ preventScroll: true });
+  } catch (error) { showError(error); }
+};
+
+$('send-max').onclick = async () => {
+  clearError();
+  const button = $('send-max');
+  button.disabled = true;
+  try {
+    const state = await kr.getState();
+    const toAddress = $('send-to').value.trim();
+    if (!toAddress) throw new Error('Enter the recipient address before using MAX.');
+    const utxos = await walletSpendUtxos(state);
+    const amount = maximumSpendableSompi(utxos, sendFeeSompi(utxos.length, 1, utxos.map((u) => u.scriptKind || 'p2pk')));
+    // Building once validates the destination and proves the displayed maximum is a complete,
+    // relay-priced one-output transaction before it reaches the form.
+    kr.buildSend({ utxos, toAddress, amountSompi: amount.toString() });
+    $('send-amount').value = sompiInputValue(amount);
+    $('wallet-action-status').textContent = 'Maximum spendable amount filled. Review the network fee before signing.';
+  } catch (error) { showError(error); }
+  finally { button.disabled = false; }
+};
+
+$('send-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    const state = await kr.getState();
+    const utxos = await walletSpendUtxos(state);
+    // The keyring computes a deterministic fixed point from the inputs it actually selects.
+    const params = { utxos, toAddress: $('send-to').value.trim(), amountSompi: kasToSompi($('send-amount').value).toString() };
+    const { preview } = kr.buildSend(params);
+    renderSendPreview(params, preview);
+  } catch (e) { showError(e); }
+};
+
+function renderSendPreview(params, preview) {
+  const box = $('send-preview');
+  box.hidden = false;
+  box.innerHTML = '';
+  const hero = document.createElement('div');
+  hero.className = 'send-review-hero';
+  const kicker = document.createElement('span');
+  kicker.textContent = 'You are sending';
+  const amount = document.createElement('strong');
+  amount.textContent = `${sompiInputValue(preview.amountSompi)} KAS`;
+  const recipient = document.createElement('code');
+  recipient.textContent = preview.to;
+  hero.append(kicker, amount, recipient);
+  const dl = document.createElement('dl');
+  const row = (parent, k, v) => { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; parent.append(dt, dd); };
+  row(dl, 'Network fee', `${sompiInputValue(preview.totalFeeSompi)} KAS`);
+  row(dl, 'Total debit', `${sompiInputValue(preview.totalDebitSompi)} KAS`);
+  const technical = document.createElement('details');
+  technical.className = 'preview-technical';
+  const summary = document.createElement('summary');
+  summary.textContent = 'Transaction details';
+  const technicalList = document.createElement('dl');
+  row(technicalList, 'Selected input total', `${sompiInputValue(preview.totalInSompi)} KAS`);
+  row(technicalList, 'Change back', `${sompiInputValue(preview.changeSompi)} KAS`);
+  if (preview.foldedDustSompi !== '0') row(technicalList, 'Dust folded into fee', `${preview.foldedDustSompi} sompi`);
+  technical.append(summary, technicalList);
+  box.append(hero, dl, technical);
+  const confirm = document.createElement('button');
+  confirm.className = 'primary';
+  confirm.textContent = 'Sign and send';
+  const cancel = document.createElement('button');
+  cancel.textContent = 'Cancel';
+  const actions = document.createElement('div');
+  actions.className = 'preview-actions';
+  actions.append(cancel, confirm);
+  box.append(actions);
+  cancel.onclick = () => { box.hidden = true; $('send-form').hidden = false; };
+  $('send-form').hidden = true;
+  const contact = contactName(readAddressBook(), preview.to);
+  if (contact) {
+    const named = document.createElement('span');
+    named.className = 'send-review-contact';
+    named.textContent = contact;
+    hero.append(named);
+  }
+  requestAnimationFrame(() => box.scrollIntoView({ block: 'start', behavior: 'auto' }));
+  confirm.onclick = async () => {
+    clearError();
+    confirm.disabled = true;
+    try {
+      const intent = {
+        origin: globalThis.location.origin,
+        fromAddress: preview.from,
+        toAddress: preview.to,
+        sompi: preview.amountSompi,
+      };
+      const inputKey = hostedInputKey(preview.inputs);
+      dapp.transactionJournal.assertReady();
+      dapp.assertTopLevelApproval();
+      const txid = await dapp.transactionJournal.submit({
+        intent,
+        inputKey,
+        // The final expiry/vault check must happen before ANY keyring call that touches activity.
+        // Rebuild and sign inside one wallet-identity critical section so clicking an old preview
+        // cannot refresh its own idle deadline and sign after auto-lock should have won.
+        sign: () => kr.withCurrentWallet(() => {
+          const rebuiltPreview = kr.buildSend(params).preview;
+          assertSendPreviewUnchanged(preview, rebuiltPreview);
+          return kr.confirmSend(params);
+        }),
+      });
+      box.innerHTML = '';
+      finishedTx(box, 'Sent', txid);
+      const again = document.createElement('button');
+      again.type = 'button';
+      again.textContent = 'New send';
+      again.onclick = () => {
+        box.hidden = true;
+        box.innerHTML = '';
+        $('send-form').reset();
+        $('send-form').hidden = false;
+        paintSendContacts();
+      };
+      box.append(again);
+      const nowAddress = (await kr.getState()).address;
+      loadBalance(nowAddress);
+      void loadHistory(nowAddress, { quiet: true });
+    } catch (e) {
+      confirm.disabled = !!e?.outcomeUnknown || !!e?.acceptedReceipt;
+      const state = await kr.getState().catch(() => null);
+      if (state?.locked) await refresh({ state, preserveError: true });
+      showError(e);
+    }
+  };
+}
+
+// ── redeem a covenant ─────────────────────────────────────────────────────────
+function paintCovenantScript() {
+  const box = $('cov-script-read');
+  const described = describeLockingScript($('cov-redeem').value.trim());
+  if (!described.present) {
+    box.hidden = true;
+    box.replaceChildren();
+    return;
+  }
+  box.hidden = false;
+  box.replaceChildren();
+  const kind = document.createElement('p');
+  kind.className = 'script-readout-kind';
+  kind.textContent = described.ok ? described.title : (described.hex ? 'Script is cut off' : 'Unreadable script');
+  const ops = document.createElement('p');
+  ops.className = 'script-readout-ops';
+  ops.textContent = described.displayLine || 'No opcodes read.';
+  const witness = document.createElement('p');
+  witness.className = 'script-readout-witness';
+  if (!described.fitsElement && described.bytes > 520) {
+    witness.textContent = `This redeem is ${described.bytes} bytes. It does not fit in one element. This wallet does not spend it.`;
+  } else if (described.witness?.sentence) {
+    witness.textContent = described.witness.sentence;
+  } else {
+    witness.textContent = 'This form spends a hashlock or a single signature.';
+  }
+  box.append(kind, ops, witness);
+}
+
+$('cov-redeem').addEventListener('input', paintCovenantScript);
+$('cov-kind').onchange = () => { $('cov-preimage-wrap').style.display = $('cov-kind').value === 'hashlock' ? '' : 'none'; };
+$('cov-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    const state = await kr.getState();
+    const redeemHex = $('cov-redeem').value.trim();
+    const describedRedeem = describeLockingScript(redeemHex);
+    if (describedRedeem.bytes > 520) {
+      throw new Error('This redeem does not fit in one element. This wallet does not spend it.');
+    }
+    const kind = $('cov-kind').value;
+    const preimageHex = kind === 'hashlock' ? $('cov-preimage').value.trim() : '';
+    const toAddress = $('cov-dest').value.trim() || state.address;
+    const covenantAddress = kr.covenantAddressFor(redeemHex);
+    const utxos = await fetchAddressUtxos(covenantAddress, 'mainnet');
+    if (!utxos.length) throw new Error(`No coins found at the covenant address ${covenantAddress}. Nothing to redeem.`);
+    // A claim's fee turns on its redeem script and sig-op count, both known here.
+    const claimFee = covenantClaimFeeSompi(
+      redeemHex.length / 2,
+      kind === 'htlc' ? 2 : 1,
+      27,
+      utxos.length || 1,
+    );
+    const input = { redeemHex, kind, preimageHex, toAddress, utxos, feeSompi: claimFee.toString() };
+    const { preview } = kr.covenantPreview(input);
+    paintCovenantScript();
+    renderCovPreview(input, preview);
+  } catch (e) { showError(e); }
+};
+
+function renderCovPreview(input, preview) {
+  const box = $('cov-preview');
+  box.hidden = false;
+  box.innerHTML = '';
+  const dl = document.createElement('dl');
+  const row = (k, v) => { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; dl.append(dt, dd); };
+  row('Covenant', preview.covenantAddress);
+  row('Kind', preview.kind);
+  row('Claiming', `${sompiToKas(preview.amountSompi)} KAS from ${preview.utxoCount} UTXO(s)`);
+  row('Network fee', `${sompiToKas(preview.feeSompi)} KAS`);
+  row('To', preview.to);
+  const described = describeLockingScript(input.redeemHex);
+  row('Script', described.displayLine || described.title);
+  box.append(dl);
+  const confirm = document.createElement('button');
+  confirm.className = 'primary';
+  confirm.textContent = 'Sign and broadcast the claim';
+  box.append(confirm);
+  confirm.onclick = async () => {
+    clearError();
+    confirm.disabled = true;
+    try {
+      const inputKey = hostedInputKey(input.utxos);
+      const intent = {
+        origin: globalThis.location.origin,
+        fromAddress: preview.covenantAddress,
+        toAddress: preview.to,
+        sompi: preview.amountSompi,
+      };
+      dapp.transactionJournal.assertReady();
+      dapp.assertTopLevelApproval();
+      const txid = await dapp.transactionJournal.submit({
+        intent,
+        inputKey,
+        operationType: 'covenant',
+        sign: () => kr.withCurrentWallet(() => kr.covenantRedeem(input)),
+      });
+      box.innerHTML = '';
+      finishedTx(box, 'Covenant redeemed', txid);
+    } catch (e) { confirm.disabled = !!e?.outcomeUnknown || !!e?.acceptedReceipt; showError(e); }
+  };
+}
+
+function finishedTx(box, label, txid) {
+  const done = document.createElement('div');
+  done.className = 'tx-finished';
+  const title = document.createElement('strong');
+  title.textContent = label;
+  const id = document.createElement('code');
+  id.textContent = middleTruncate(txid, 12, 10);
+  id.title = txid;
+  const link = document.createElement('a');
+  link.href = `https://explorer.kaspa.org/txs/${txid}`;
+  link.target = '_blank'; link.rel = 'noreferrer'; link.textContent = 'View on the explorer';
+  const status = document.createElement('p');
+  status.className = 'tx-status';
+  status.setAttribute('role', 'status');
+  status.textContent = 'Sent to the network. Waiting for it to be accepted.';
+  done.append(title, id, status, link);
+  box.append(done);
+  void trackTxStatus(txid, status);
+}
+
+// gb3wallet: after a send, read the public Kaspa API until the transaction is accepted, then show
+// how many blue blocks sit on top of it. Read only; stops after about two minutes or ten blocks.
+async function trackTxStatus(txid, el) {
+  const base = publicApiBaseFor('mainnet');
+  for (let i = 0; i < 40 && el.isConnected; i++) {
+    await new Promise((r) => setTimeout(r, i ? 3000 : 1500));
+    try {
+      const r = await fetch(`${base}/transactions/${encodeURIComponent(txid)}?resolve_previous_outpoints=no`);
+      if (!r.ok) continue;
+      const tx = await r.json();
+      if (!tx?.is_accepted || !tx.accepting_block_blue_score) { el.textContent = 'In the network. Waiting for it to be accepted.'; continue; }
+      const v = await fetch(`${base}/info/virtual-chain-blue-score`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
+      const depth = v?.blueScore ? Math.max(0, Number(v.blueScore) - Number(tx.accepting_block_blue_score)) : 0;
+      el.dataset.level = 'ok';
+      el.textContent = depth >= 10 ? 'Confirmed. 10 or more blocks on top.' : `Accepted. ${depth} ${depth === 1 ? 'block' : 'blocks'} on top so far.`;
+      if (depth >= 10) { void refreshAfterTx(); return; }
+    } catch { /* keep trying quietly */ }
+  }
+  if (el.isConnected && !el.dataset.level) el.textContent = 'Still waiting. Check the explorer link below.';
+}
+async function refreshAfterTx() {
+  try { const st = await kr.getState(); if (st.address) await loadBalance(st.address, { quiet: true }); } catch { /* locked */ }
+}
+
+// ── activity (public history read from the Kaspa node index) ─────────────────
+let historyAddress = '';
+let historyLimit = 20;
+let historyLoading = false;
+let historyToken = 0;
+let historyLoadingFor = '';
+
+// L1-G6: one load at a time used to drop the load for a newly opened wallet while an older one
+// was still in flight, and the older result then painted under the new address. Each load now
+// takes a token; only the newest load for the current address may paint.
+async function loadHistory(address, { quiet = false } = {}) {
+  if (!address) return;
+  if (historyLoading && historyLoadingFor === address && quiet) return;
+  const token = ++historyToken;
+  historyLoading = true;
+  historyLoadingFor = address;
+  if (historyAddress !== address) historyLimit = 20;
+  historyAddress = address;
+  const list = $('history-list');
+  if (!quiet && !list.querySelector('.activity-row')) {
+    list.replaceChildren(historyLoadingRows());
+  }
+  try {
+    const base = publicApiBaseFor('mainnet');
+    const url = `${base}/addresses/${encodeURIComponent(address)}/full-transactions?limit=${historyLimit}&resolve_previous_outpoints=light`;
+    const res = await fetch(url);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    // Classify against every address this wallet spends from, so a move between them reads as
+    // a move within the wallet rather than a payment out.
+    let mine = [address];
+    try { mine = [...new Set([address, ...(await kr.spendAddresses())])]; } catch { /* locked: receive address only */ }
+    const rows = historyRows(await res.json(), mine);
+    if (token !== historyToken || historyAddress !== address) return;
+    paintHistory(rows, address);
+  } catch {
+    if (token !== historyToken || historyAddress !== address) return;
+    if (!list.querySelector('.activity-row')) historyUnavailable(list, address);
+  } finally {
+    if (token === historyToken) { historyLoading = false; historyLoadingFor = ''; }
+  }
+}
+
+function historyLoadingRows() {
+  const wrap = document.createElement('div');
+  wrap.className = 'activity-skeleton';
+  wrap.setAttribute('aria-label', 'Loading activity');
+  for (let i = 0; i < 3; i += 1) {
+    const row = document.createElement('span');
+    row.className = 'activity-skeleton-row';
+    row.setAttribute('aria-hidden', 'true');
+    wrap.append(row);
+  }
+  return wrap;
+}
+
+function historyUnavailable(list, address) {
+  const box = document.createElement('div');
+  box.className = 'empty-panel is-unavailable';
+  const title = document.createElement('strong');
+  title.textContent = 'Activity could not load';
+  const body = document.createElement('p');
+  body.textContent = 'The public Kaspa node did not answer. Your balance above is still current.';
+  const actions = document.createElement('div');
+  actions.className = 'empty-actions';
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'chip-button';
+  retry.textContent = 'Try again';
+  retry.onclick = () => { void loadHistory(address); };
+  actions.append(retry, explorerAddressLink(address));
+  box.append(title, body, actions);
+  list.replaceChildren(box);
+}
+
+function explorerAddressLink(address) {
+  const link = document.createElement('a');
+  link.className = 'chip-button';
+  link.href = `https://explorer.kaspa.org/addresses/${encodeURIComponent(address)}`;
+  link.target = '_blank';
+  link.rel = 'noreferrer';
+  link.textContent = 'View in explorer';
+  return link;
+}
+
+const HISTORY_ICONS = {
+  in: '<path d="M12 5v14"/><path d="m6 13 6 6 6-6"/>',
+  out: '<path d="M12 19V5"/><path d="m6 11 6-6 6 6"/>',
+  self: '<path d="M4 12a8 8 0 0 1 13.7-5.7L20 8"/><path d="M20 4v4h-4"/><path d="M20 12a8 8 0 0 1-13.7 5.7L4 16"/><path d="M4 20v-4h4"/>',
+  covenant: '<rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>',
+};
+function historyIcon(kind) {
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('fill', 'none');
+  svg.setAttribute('stroke', 'currentColor');
+  svg.setAttribute('stroke-width', '2');
+  svg.setAttribute('stroke-linecap', 'round');
+  svg.setAttribute('stroke-linejoin', 'round');
+  svg.innerHTML = HISTORY_ICONS[kind] || HISTORY_ICONS.self;
+  return svg;
+}
+function historyEmpty(list, address) {
+  const box = document.createElement('div');
+  box.className = 'empty-panel is-empty';
+  const title = document.createElement('strong');
+  title.textContent = 'No activity yet';
+  const body = document.createElement('p');
+  body.textContent = 'Payments to and from this address show here once the network accepts them.';
+  const actions = document.createElement('div');
+  actions.className = 'empty-actions';
+  const go = document.createElement('button');
+  go.type = 'button';
+  go.className = 'chip-button is-accent';
+  go.textContent = 'Receive KAS';
+  go.onclick = () => $('quick-receive').click();
+  actions.append(go);
+  if (address) actions.append(explorerAddressLink(address));
+  box.append(title, body, actions);
+  list.append(box);
+}
+
+function paintHistory(rows, address) {
+  const list = $('history-list');
+  list.replaceChildren();
+  if (!rows.length) {
+    historyEmpty(list, address);
+    $('history-more').hidden = true;
+    return;
+  }
+  const book = readAddressBook();
+  for (const item of rows) {
+    const row = document.createElement('a');
+    const net = BigInt(item.netSompi);
+    row.className = `activity-row history-row dir-${item.direction}${item.covenant ? ' is-covenant' : ''}${item.accepted ? '' : ' state-pending'}`;
+    row.href = `https://explorer.kaspa.org/txs/${item.txid}`;
+    row.target = '_blank';
+    row.rel = 'noreferrer';
+    const icon = document.createElement('span');
+    icon.className = 'activity-icon';
+    icon.setAttribute('aria-hidden', 'true');
+    icon.append(historyIcon(item.covenant ? 'covenant' : item.direction));
+    const copy = document.createElement('div');
+    copy.className = 'activity-copy';
+    const title = document.createElement('strong');
+    title.textContent = historyTitle(item);
+    const detail = document.createElement('small');
+    const who = item.counterparty ? (contactName(book, item.counterparty) || middleTruncate(item.counterparty, 10, 5)) : '';
+    for (const part of [item.accepted ? shortTime(item.timeMs) : 'Pending', who].filter(Boolean)) {
+      const bit = document.createElement('span');
+      bit.textContent = part;
+      detail.append(bit);
+    }
+    copy.append(title, detail);
+    const side = document.createElement('div');
+    side.className = 'activity-side';
+    const amount = document.createElement('span');
+    amount.className = `activity-amount${net > 0n ? ' is-in' : ''}`;
+    amount.textContent = formatKas(net, { sign: true });
+    side.append(amount);
+    if (!item.accepted) {
+      const state = document.createElement('small');
+      state.textContent = 'Pending';
+      side.append(state);
+    }
+    const chevron = document.createElement('span');
+    chevron.className = 'activity-chevron';
+    chevron.setAttribute('aria-hidden', 'true');
+    row.setAttribute('aria-label', `${historyTitle(item)}, ${formatKas(net, { sign: true })}, ${detail.textContent}. Opens the explorer.`);
+    row.append(icon, copy, side, chevron);
+    list.append(row);
+  }
+  $('history-more').hidden = rows.length < historyLimit || historyLimit >= 500;
+  $('history-more').onclick = () => {
+    historyLimit = Math.min(500, historyLimit + 30);
+    void loadHistory(address);
+  };
+}
+
+// ── address book (public addresses on this device) ────────────────────────────
+function readAddressBook() {
+  try { return parseAddressBook(localStorage.getItem(ADDRESS_BOOK_KEY) || '[]'); } catch { return []; }
+}
+function writeAddressBook(list) {
+  localStorage.setItem(ADDRESS_BOOK_KEY, JSON.stringify(list));
+}
+
+function paintSendContacts() {
+  const book = readAddressBook();
+  const chips = $('send-contacts');
+  chips.replaceChildren();
+  chips.hidden = book.length === 0;
+  for (const entry of book) {
+    const chip = document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'contact-chip';
+    chip.textContent = entry.name;
+    chip.title = entry.address;
+    chip.onclick = () => {
+      $('send-to').value = entry.address;
+      syncSendContact();
+      $('send-amount').focus({ preventScroll: true });
+    };
+    chips.append(chip);
+  }
+  syncSendContact();
+}
+
+function syncSendContact() {
+  const name = contactName(readAddressBook(), $('send-to').value.trim());
+  const hint = $('send-to-contact');
+  hint.hidden = !name;
+  hint.textContent = name ? `Contact: ${name}` : '';
+}
+$('send-to').addEventListener('input', syncSendContact);
+
+function renderAddressBook() {
+  const list = $('address-book');
+  const book = readAddressBook();
+  list.replaceChildren();
+  if (!book.length) {
+    list.append(Object.assign(document.createElement('p'), { className: 'empty-state', textContent: 'No contacts yet.' }));
+  }
+  for (const entry of book) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const copy = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = entry.name;
+    const address = document.createElement('code');
+    address.textContent = middleTruncate(entry.address, 14, 8);
+    address.title = entry.address;
+    copy.append(name, address);
+    const actions = document.createElement('div');
+    actions.className = 'settings-row-actions';
+    const send = document.createElement('button');
+    send.type = 'button';
+    send.textContent = 'Send';
+    send.onclick = () => {
+      activateWalletView('send', { scroll: true });
+      $('send-to').value = entry.address;
+      syncSendContact();
+      setTimeout(() => $('send-amount').focus({ preventScroll: true }), 120);
+    };
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'ghost';
+    remove.textContent = 'Remove';
+    remove.onclick = () => {
+      writeAddressBook(removeContact(readAddressBook(), entry.address));
+      renderAddressBook();
+    };
+    actions.append(send, remove);
+    row.append(copy, actions);
+    list.append(row);
+  }
+  paintSendContacts();
+}
+
+$('contact-form').onsubmit = (ev) => {
+  ev.preventDefault();
+  clearError();
+  try {
+    writeAddressBook(addContact(readAddressBook(), { name: $('contact-name').value, address: $('contact-address').value }));
+    $('contact-name').value = '';
+    $('contact-address').value = '';
+    renderAddressBook();
+    $('wallet-action-status').textContent = 'Contact saved.';
+  } catch (error) { showError(error); }
+};
+
+// ── connected sites ───────────────────────────────────────────────────────────
+// Reads the wallet's own connection record (public origins and timestamps, no key material).
+// Disconnect goes through the keyring's revokeConnection, the same call the router uses.
+const CONNECTIONS_STORE_KEY = 'covex.connections.v1';
+
+function renderConnectedSites() {
+  const list = $('connected-sites');
+  let sites = [];
+  try { sites = connectedSites(localStorage.getItem(CONNECTIONS_STORE_KEY) || '{}'); } catch { sites = []; }
+  list.replaceChildren();
+  if (!sites.length) {
+    list.append(Object.assign(document.createElement('p'), { className: 'empty-state', textContent: 'No connected apps.' }));
+    return;
+  }
+  for (const site of sites) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    const copy = document.createElement('div');
+    const name = document.createElement('strong');
+    name.textContent = siteLabel(site.origin);
+    const when = document.createElement('small');
+    when.textContent = site.connectedAt ? `Connected ${shortTime(site.connectedAt)}` : 'Connected';
+    copy.append(name, when);
+    const disconnect = document.createElement('button');
+    disconnect.type = 'button';
+    disconnect.className = 'ghost';
+    disconnect.textContent = 'Disconnect';
+    disconnect.onclick = async () => {
+      clearError();
+      disconnect.disabled = true;
+      try {
+        await kr.revokeConnection(site.origin);
+        renderConnectedSites();
+        $('wallet-action-status').textContent = `${siteLabel(site.origin)} disconnected.`;
+      } catch (error) {
+        disconnect.disabled = false;
+        showError(error);
+      }
+    };
+    row.append(copy, disconnect);
+    list.append(row);
+  }
+}
+
+// ── coins and build info ──────────────────────────────────────────────────────
+async function loadCoinCount() {
+  try {
+    const state = await kr.getState();
+    if (state.locked || !state.address) return;
+    const utxos = await walletSpendUtxos(state);
+    $('coin-count').textContent = utxos.length === 1 ? '1 coin' : `${utxos.length} coins`;
+    $('combine-coins').disabled = utxos.length < 2;
+  } catch {
+    $('coin-count').textContent = 'Unavailable';
+  }
+}
+
+$('combine-coins').onclick = async () => {
+  clearError();
+  try {
+    const state = await kr.getState();
+    activateWalletView('send', { scroll: true });
+    $('send-preview').hidden = true;
+    $('send-form').hidden = false;
+    $('send-to').value = state.address;
+    syncSendContact();
+    $('send-max').click();
+    $('wallet-action-status').textContent = 'Your whole balance is filled in, sent back to this address. Press Review to check the fee.';
+  } catch (error) { showError(error); }
+};
+
+void fetch('build-info.json', { cache: 'no-store' })
+  .then((res) => (res.ok ? res.json() : null))
+  .then((info) => {
+    const hash = String(info?.shell_hash || '');
+    $('wallet-build').textContent = /^[0-9a-f]{12}$/.test(hash) ? hash : 'Local build';
+  })
+  .catch(() => { $('wallet-build').textContent = 'Local build'; });
+
+// ── settings ──────────────────────────────────────────────────────────────────
+function syncAutolockSelect(minutes) {
+  const select = $('set-autolock');
+  const value = String(Number(minutes) || 0);
+  if (![...select.options].some((option) => option.value === value)) {
+    const option = document.createElement('option');
+    option.value = value;
+    const n = Number(value);
+    option.textContent = n === 1 ? '1 minute' : `${n} minutes`;
+    select.append(option);
+  }
+  select.value = value;
+}
+
+$('settings-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  clearError();
+  const status = $('settings-status');
+  status.hidden = true;
+  status.textContent = '';
+  try {
+    const settings = await kr.setSettings({ autoLockMinutes: Number($('set-autolock').value) });
+    await refresh();
+    status.textContent = settings.autoLockMinutes === 0
+      ? 'Security settings saved. Automatic locking is off.'
+      : `Security settings saved. This wallet will lock after ${settings.autoLockMinutes} minute${settings.autoLockMinutes === 1 ? '' : 's'} without wallet activity.`;
+    status.hidden = false;
+  } catch (e) { showError(e); }
+};
+$('set-autolock').addEventListener('change', () => {
+  $('settings-status').hidden = true;
+  $('settings-status').textContent = '';
+  $('settings-form').requestSubmit();
+});
+
+// owner t35u: a site that sent the person here to connect adds request parameters to this
+// address. Keep the home screen out of the way from the first paint (connect.js decides for real).
+markRequestModeEarly(window);
+
+// ── dapp connection (wallet.covex.studio as a connectable wallet) ─────────────
+// Turned on only when this page was OPENED BY another window: a user who simply visits their
+// wallet gets the wallet, unchanged. When Covex opens it, the same page also answers provider
+// calls and shows the approval card. See connect.js for the protocol and the boundary.
+dapp = startConnectSurface({ keyring: kr, refresh });
+
+// `storage` fires only in the other same-origin tabs. If one wallet tab deliberately replaces
+// or removes the encrypted vault, every other unlocked tab must drop its old in-memory seed
+// immediately. Otherwise it could keep showing and signing for an account that is no longer the
+// wallet this origin will restore after a reload.
+window.addEventListener('storage', (event) => {
+  if (event.storageArea !== localStorage) return;
+  if (event.key === HOSTED_SEND_JOURNAL_KEY) {
+    void dapp.transactionJournal.sync().catch(() => {});
+    return;
+  }
+  if (event.key === UNLOCK_SESSION_KEY) {
+    if (event.newValue === null) {
+      dapp.cancelPendingForWalletChange();
+      kr.lock();
+      void refresh({ focusScreen: 'locked', preserveError: true });
+    }
+    return;
+  }
+  if (event.key === CONNECTIONS_STORE_KEY) {
+    renderConnectedSites();
+    return;
+  }
+  if (event.key === ADDRESS_BOOK_KEY) {
+    renderAddressBook();
+    return;
+  }
+  if (event.key === ROSTER_STORE_KEY) {
+    void kr.getState().then((state) => renderRoster(state)).catch(() => {});
+    return;
+  }
+  if (event.key !== VAULT_STORE_KEY && event.key !== null) return;
+  dapp.cancelPendingForWalletChange();
+  kr.lock();
+  void refresh({ focusScreen: 'locked', preserveError: true });
+});
+
+window.addEventListener('focus', () => { void enforceAutoLock(); });
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') void enforceAutoLock();
+});
+window.addEventListener('pageshow', () => { void enforceAutoLock(); });
+
+// PWA: register the service worker (install + offline shell). Best-effort.
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
+function activateSetupTab(name) {
+  const create = name === 'create';
+  $('setup-tab-create').classList.toggle('is-active', create);
+  $('setup-tab-restore').classList.toggle('is-active', !create);
+  $('setup-tab-create').setAttribute('aria-selected', String(create));
+  $('setup-tab-restore').setAttribute('aria-selected', String(!create));
+  $('setup-create').hidden = !create;
+  $('setup-restore').hidden = create;
+}
+$('setup-tab-create').onclick = () => activateSetupTab('create');
+$('setup-tab-restore').onclick = () => activateSetupTab('restore');
+
+async function bootWallet() {
+  try {
+    await roster.migrateFromSingleVault();
+    await roster.restoreIfEmpty();
+  } catch (error) { showError(error); }
+  await refresh();
+}
+void bootWallet();
+
+// grokbot3 CS-30 R3: the wallet name in the toolbar opens the Wallets list, so switching is one tap.
+document.getElementById('wallet-switch')?.addEventListener('click', () => {
+  activateWalletView('tools');
+  setTimeout(() => document.getElementById('saved-wallets-heading')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);
+});

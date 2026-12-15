@@ -1,0 +1,31 @@
+{
+  "name": "Covex Wallet",
+  "short_name": "Covex Wallet",
+  "description": "Non-custodial Kaspa wallet with first-class covenants. Keys stay on your device.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#05050a",
+  "theme_color": "#05050a",
+  "launch_handler": {
+    "client_mode": ["focus-existing", "navigate-existing", "auto"]
+  },
+  "protocol_handlers": [
+    {
+      "protocol": "web+covex-wallet",
+      "url": "./?app=%s"
+    }
+  ],
+  "related_applications": [
+    {
+      "platform": "webapp",
+      "url": "https://wallet.covex.studio/manifest.webmanifest"
+    }
+  ],
+  "prefer_related_applications": false,
+  "icons": [
+    { "src": "icons/icon-192.png?v=logo322", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png?v=logo322", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png?v=logo322", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
