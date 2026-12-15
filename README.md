@@ -32,11 +32,9 @@ Sign a send, or the spend a Covex page asks for, from the hosted wallet or the e
 | Browser extension | Chrome and Firefox, including the Firefox Android notes | `wallet/extension/` |
 | Keyring, derivation, sighash, hosted protocol | Imported by both doors | `frontend/src/wallet/` |
 
-The hosted page and the extension call the same session keyring and the same spend code. A signature the site asks for is recomputed inside the wallet. The wallet does not accept a digest a page invented.
+The hosted page and the extension call the same keyring and the same spend code. A signature is recomputed inside the wallet. The wallet does not sign a digest a page composed.
 
-Derivation follows the Kaspa path `m/44'/111111'/0'`. The vault is argon2id and AES-GCM. A wrong passphrase fails. A flipped byte in the ciphertext fails. The serialized vault does not contain the seed in the clear.
-
-KIP-22 receive hides the public key until spend. It is a P2SH script, not a consensus change, and it is not a post-quantum signature. Ordinary spends still reveal the key they sign with.
+KIP-22 receive hides the public key until the coin is spent. It is a P2SH script, not a consensus change, and it is not a post-quantum signature. An ordinary spend still reveals the key that signed. The vault parameters are in [The vault](#the-vault).
 
 The wallet signs. The node decides. Covex does not co-sign. If both sites are down, [covex-recovery](https://github.com/CovexStudio/covex-recovery) builds the spend from the script and the key, and you broadcast it yourself.
 
@@ -111,9 +109,9 @@ The key stays in the browser, so the signer is JavaScript. The hosted page and t
 
 ## What the wallet refuses
 
-The hosted send path is mainnet only. Production code does not import the Kaspa wasm into the web bundle. The core does not add a fee output onto a plain send beyond the fee the caller set. Errors are written so they do not echo a seed.
+The hosted send path is mainnet only. The core does not add a fee output on a plain send beyond the fee the caller set. An error string from the core does not contain the seed.
 
-HTTP sites cannot connect. An https origin you have not approved sees nothing. covex.studio is pre-listed. Every other origin is shown on the wallet page, and nothing is shared until you press Connect. Each later spend is approved again, on the wallet, against the transaction the wallet rebuilt.
+HTTP origins cannot connect. covex.studio is pre-listed. Every other https origin is shown on the wallet, and nothing is shared until you press Connect. Each later spend is approved again, against the transaction the wallet rebuilt.
 
 ## The vault
 
@@ -134,7 +132,7 @@ The extension envelope is `{ covex: 1, type, id, payload }`. The worker checks i
 | `covex.page.disconnect` | That origin is revoked. The page does not get to name a different one. |
 | `covex.page.getNetwork` | The network. |
 | `covex.page.getBalance` | The balance. |
-| `covex.page.getPublicKey` | The x-only key. The address already is that key. |
+| `covex.page.getPublicKey` | The x-only key. A version-0 Kaspa address is that key, encoded. |
 | `covex.page.getReceiveAddress` | The next receive address. KIP-22 hides the key until the coin is spent. |
 | `covex.page.signMessage` | A signature over a challenge. This is how a page is published. It does not spend a coin. |
 | `covex.page.signPskt` | A signature over a transaction the wallet parsed from `txJsonString` and hashed itself. |
@@ -144,9 +142,7 @@ The extension envelope is `{ covex: 1, type, id, payload }`. The worker checks i
 
 The hosted page uses `postMessage` instead of the extension worker. The marker is `covexHosted`, version 1. The site sends `hello` until the wallet sends `ready` back to the origin on that hello. Then `request` and `response`. The wallet also emits `event` when accounts or the network change. Nothing in that exchange uses a wildcard target.
 
-An origin that is not approved sees nothing. HTTP is refused. An empty allowlist refuses every origin. A signature approval waits up to 120 seconds. A connect waits up to 10 minutes.
-
-`signPskt` and a covenant spend both end at the same Schnorr message. The previous script hashed for a P2SH coin is the 35-byte lock. The redeem script rides in the signature script, after the satisfier, and is not what the sighash covers.
+An origin that is not approved sees nothing. An empty allowlist refuses every origin. A signature approval waits up to 120 seconds. A connect waits up to 10 minutes. The hash those signatures cover is [What gets signed](#what-gets-signed).
 
 ## License
 
