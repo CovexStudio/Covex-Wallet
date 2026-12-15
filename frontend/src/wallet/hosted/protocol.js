@@ -52,7 +52,7 @@ export const HOSTED_KINDS = Object.freeze({
  *  (a mixed-case host with a trailing slash matches its canonical lowercase form). Returns an
  *  empty string for anything that is not a usable origin.
  *
- *  The example is described rather than quoted on purpose: the wallet build refuses any bundle
+ * The example is described rather than quoted on purpose: the wallet build refuses any bundle
  *  containing an unexpected URL string literal, and its scanner cannot tell a quoted URL in a
  *  comment from one in code. Keep URLs out of quotes in this file. */
 export function normalizeOrigin(origin) {
@@ -193,7 +193,7 @@ export function hostedEnvelopeDefect(msg, expect = {}) {
 
 /** Unguessable request id. A same-origin script on the SITE can observe this channel (that is
  *  inherent to postMessage), so ids are random to stop a passive observer blind-racing a forged
- *  reply to a specific id. It is defence in depth, not the trust boundary: the wallet still
+ * reply to a specific id. It is defence in depth, not the trust boundary: the wallet still
  *  approves every state-changing call with the user present. */
 export function randomRequestId(crypto = globalThis.crypto) {
   const b = new Uint8Array(16);

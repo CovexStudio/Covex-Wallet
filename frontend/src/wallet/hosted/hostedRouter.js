@@ -317,7 +317,7 @@ export function createHostedRouter(cfg) {
   }
 
   /** End a parked request with the precise wallet-side failure. This is used when durable
-   *  recovery finds an UNKNOWN send: the site must receive its txid and explorer instruction
+   * recovery finds an UNKNOWN send: the site must receive its txid and explorer instruction
    *  immediately rather than wait two minutes for an unrelated approval-timeout message. */
   function rejectApproval(id, reason) {
     const item = pending.get(id);

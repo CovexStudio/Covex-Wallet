@@ -4,15 +4,15 @@
 // extension contract exactly as walletProviderCore.js already speaks it", so existing
 // dapps (covex.studio first among them) work with zero adaptation. The shape, pinned by
 // walletProviderCore's own documentation and tests:
-//   requestAccounts(): Promise<string[]>     (prompts if not connected)
-//   getAccounts(): Promise<string[]>         (silent; [] when locked/unconnected)
-//   disconnect(): Promise<{revoked:true}>    (durably revokes this calling origin)
-//   getNetwork(): Promise<string>            ('mainnet' - this wallet knows no other)
-//   getBalance(): Promise<{confirmed,total}> (sompi, for the connected account)
-//   sendKaspa(toAddress, sompi): Promise<txid>          (popup-approved)
-//   signPskt({ txJsonString, options }): Promise<signed JSON> (reviewed in the popup)
+// requestAccounts(): Promise<string[]> (prompts if not connected)
+// getAccounts(): Promise<string[]> (silent; [] when locked/unconnected)
+// disconnect(): Promise<{revoked:true}> (durably revokes this calling origin)
+// getNetwork(): Promise<string> ('mainnet' - this wallet knows no other)
+// getBalance(): Promise<{confirmed,total}> (sompi, for the connected account)
+// sendKaspa(toAddress, sompi): Promise<txid> (popup-approved)
+// signPskt({ txJsonString, options }): Promise<signed JSON> (reviewed in the popup)
 //   on(event, handler) / removeListener(event, handler)
-//   events: 'accountsChanged' (string[]), 'networkChanged' (string)
+// events: 'accountsChanged' (string[]), 'networkChanged' (string)
 //
 // This module is PURE: it takes a transport (the content-script relay) and returns the
 // object to expose as window.covex. No chrome.* here, so the whole contract is graded

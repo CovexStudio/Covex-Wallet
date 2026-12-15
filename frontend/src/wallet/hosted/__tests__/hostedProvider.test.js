@@ -645,7 +645,7 @@ describe('PUBLISHING A PAGE: signMessage is a signature, with a signature privil
     expect(overlay).toBeTruthy();
     const open = overlay.children[0].children.find((child) => child.className === 'covex-wallet-approval-open');
     expect(open.textContent).toBe('Open Covex Wallet');
-    // Calm look (owner t49u): a site row, a heading and one short line, no tracked caps label
+    // Calm look: a site row, a heading and one short line, no tracked caps label
     // and no footnote; the primary is a tinted outline, never a solid slab.
     const sheet = overlay.children[0];
     const classes = sheet.children.map((child) => child.className);
@@ -1000,7 +1000,7 @@ describe('openNow', () => {
     expect(lookups()).toBeGreaterThan(0); // the empty-url named lookup: adoption
     expect(navigations()).toBe(0); // nothing was ever opened at the wallet URL
     expect(win.focus).toHaveBeenCalled();
-    // ...and the very same window is still the one in play, un-navigated.
+    //...and the very same window is still the one in play, un-navigated.
     expect(current()).toBe(win);
   });
 

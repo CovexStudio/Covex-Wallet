@@ -25,7 +25,7 @@ export const PAGE_MESSAGES = Object.freeze({
   GET_BALANCE: 'covex.page.getBalance',
   SIGN_PSKT: 'covex.page.signPskt',
   SEND_KASPA: 'covex.page.sendKaspa',
-  // A send that writes a short note into the transaction payload (owner t184u). A separate
+  // A send that writes a short note into the transaction payload. A separate
   // type on purpose: a wallet that does not know it refuses the call, so a note is never
   // silently dropped from a payment that depends on it.
   SEND_KASPA_WITH_NOTE: 'covex.page.sendKaspaWithNote',

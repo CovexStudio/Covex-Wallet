@@ -1,4 +1,4 @@
-// sendNote.test.js - the payment note (owner t184u): Covex Wallet writes a short ASCII note into
+// sendNote.test.js - the payment note: Covex Wallet writes a short ASCII note into
 // the transaction payload so Covex can credit a tier to the address it names. Additive to the
 // plain send: with no note the transaction, its fee and its digests are byte identical.
 import { describe, it, expect, vi } from 'vitest';

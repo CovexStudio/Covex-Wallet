@@ -31,7 +31,7 @@ function addressXonlyHex(address) {
     return v;
   });
   // Drop the 8-group checksum, then convert ALL remaining 5-bit groups to bytes. The version
-  // is a whole BYTE in that 8-bit stream (the encoder does conv8to5([version, ...payload])),
+  // is a whole BYTE in that 8-bit stream (the encoder does conv8to5([version,...payload])),
   // not a 5-bit group - dropping a group instead of a byte shifted every key by 3 bits and
   // made real, valid fixture signatures look forged.
   const payload5 = five.slice(0, -8);

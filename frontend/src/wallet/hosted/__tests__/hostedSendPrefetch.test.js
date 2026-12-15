@@ -52,7 +52,7 @@ describe('the send approval card reads its UTXOs while the user is reading the r
   });
 
   it('parks a failed read as a value instead of leaving a rejected promise unhandled', () => {
-    // Both arms of .then are supplied, so the promise is settled either way and never bare.
+    // Both arms of.then are supplied, so the promise is settled either way and never bare.
     expect(body).toMatch(/\.then\(\s*\(utxos\) => \(\{ utxos \}\),\s*\(error\) => \(\{ error \}\),\s*\)/);
   });
 
@@ -64,7 +64,7 @@ describe('the send approval card reads its UTXOs while the user is reading the r
     expect(connectSrc).toContain("import { utxoPrefetchUsable } from '../../frontend/src/wallet/hosted/utxoPrefetch.js';");
     // The fallback path is a real second read, not a throw and not an empty set.
     expect(body).toMatch(/return fetchAddressUtxos\(state\.address, 'mainnet'\);/);
-    // ...and the click consumes the freshness-checked accessor, never the raw promise.
+    //...and the click consumes the freshness-checked accessor, never the raw promise.
     expect(body).toMatch(/const utxos = await freshUtxos\(\);/);
   });
 
@@ -87,7 +87,7 @@ describe('the send approval card reads its UTXOs while the user is reading the r
 
   it('drops entries for requests that have left the pending queue', () => {
     expect(connectSrc).toMatch(/for \(const id of \[\.\.\.utxoPrefetch\.keys\(\)\]\) if \(!live\.has\(id\)\) utxoPrefetch\.delete\(id\);/);
-    // ...and for the one it just consumed, so a settled request never holds a stale set.
+    //...and for the one it just consumed, so a settled request never holds a stale set.
     expect(body).toContain('utxoPrefetch.delete(item.id)');
   });
 

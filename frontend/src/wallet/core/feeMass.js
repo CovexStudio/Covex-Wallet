@@ -34,7 +34,7 @@ export const FEE_SOMPI_PER_GRAM = 100n;
 
 /** Toccata normalized transient mass is 2 grams per serialized byte. The mempool fee floor is
  *  100 sompi * max(compute grams, 2 * bytes). A 9646-byte Lucky redeem died at
- *  "1741750 fees ... under the required amount of 2040800 for normalized transient mass 20408". */
+ * "1741750 fees... under the required amount of 2040800 for normalized transient mass 20408". */
 export const NORMALIZED_TRANSIENT_PER_BYTE = 2n;
 
 /** The historic flat floor. No fee is ever below what every earlier transaction paid. */
@@ -120,7 +120,7 @@ export function sendFeeSompi(inputCount, outputCount = 2, inputKinds = null, pay
   const outputLens = Array.from({ length: outputs }, (_, i) => (
     i === 1 && hasP2shChange ? 35 : 34
   ));
-  // payloadLen is 0 for a plain send (unchanged fee); a payment note adds its bytes (owner t184u).
+  // payloadLen is 0 for a plain send (unchanged fee); a payment note adds its bytes.
   return minStandardFeeForShape(inputs, outputLens, payloadLen);
 }
 

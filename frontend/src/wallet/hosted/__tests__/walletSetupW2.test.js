@@ -1,4 +1,4 @@
-// W2 wallet setup (owner t38u): numbered grid with 12 / 24 choice, paste split, and the
+// W2 wallet setup: numbered grid with 12 / 24 choice, paste split, and the
 // 3-word backup check on create. Pure helpers plus source wiring; the real browser flow is
 // tests/wallet/w2-setup-flow.mjs (Playwright, throwaway phrases only).
 import { describe, it, expect } from 'vitest';

@@ -1,4 +1,4 @@
-// hostedConnectReturn.test.js - owner t35u, the site side of Connect: a desktop browser opens the
+// hostedConnectReturn.test.js -, the site side of Connect: a desktop browser opens the
 // wallet in a window on the approve screen; a phone (or a blocked window) sends this same tab to
 // the wallet and the wallet brings it back. Nothing here may navigate a page away unasked.
 import { describe, it, expect, vi } from 'vitest';

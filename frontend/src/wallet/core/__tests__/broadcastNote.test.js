@@ -9,7 +9,7 @@ import {
   transactionIdFor,
 } from '../broadcast.js';
 
-// Owner t184u: the public indexer drops `payload`, so a note transaction must only go to the
+// the public indexer drops `payload`, so a note transaction must only go to the
 // Covex relay. Plain transactions keep the existing order exactly.
 const tx = (payload) => ({
   transaction: {
@@ -78,7 +78,7 @@ describe('broadcast of a transaction with a note', () => {
     await expect(broadcastTransaction(t, { apiBase: '/api', fetchImpl })).resolves.toBe(id);
   });
 
-  // CC-WALLET-BROADCAST: wallet.covex.studio has no /api/broadcast (its /api/ is the PRO service),
+  // wallet.covex.studio has no /api/broadcast (its /api/ is the PRO service),
   // so the first request of a plain send was a 404. On the wallet host the note relay is asked
   // first for every transaction, and a plain send still keeps the public path as its fallback.
   it('asks the wallet host relay first, so a plain send never starts with a 404', async () => {

@@ -19,7 +19,7 @@ This lands at `frontend/src/wallet/core/` in JS instead. Written reasons, per th
    each under the oracles that already grade them.
 2. **One gate, already armed.** Everything under `frontend/src` is inside the existing vitest
    suite, the import-integrity sweep, the eager-graph rules, and the full local gate - zero
-   new gate wiring that could silently stop running (AGENTS.md rule 6's failure shape).
+   new gate wiring that could silently stop running (the check rule's failure shape).
    JS over TS for the same reason: the repo has no type-check gate, so TS here would add a
    build step to the money path that nothing grades.
 

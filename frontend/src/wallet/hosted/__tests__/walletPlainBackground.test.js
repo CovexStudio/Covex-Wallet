@@ -1,4 +1,4 @@
-// CC-61 (owner): every Covex Wallet screen sits on one plain dark base. No drawn network, DAG or
+// every Covex Wallet screen sits on one plain dark base. No drawn network, DAG or
 // node picture behind the cards, on any screen, popup or full page.
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';

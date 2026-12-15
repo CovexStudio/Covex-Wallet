@@ -11,12 +11,12 @@
 //     a determined attacker.
 //   - The unlocked seed lives in worker memory. MV3 workers die on idle; death IS a lock
 //     for the extension, and that is a feature.
-//   - The hosted wallet (persistUnlock: true) also stores an AES-GCM wrapped copy of the
+// - The hosted wallet (persistUnlock: true) also stores an AES-GCM wrapped copy of the
 //     live secret so a reload stays signed in until the user confirms Log out. The wrapping
 //     key sits beside the ciphertext. That is a convenience session, not a second vault.
 //     Logout, idle lock, and forgetWallet delete it. The extension worker does not set this.
 //   - Pages NEVER get key material, balances of unconnected accounts, or refusal
-//     messages that leak state. A page gets: its connection's addresses, and
+// messages that leak state. A page gets: its connection's addresses, and
 //     signatures the USER approved through the popup.
 //
 // DEFAULTS (owner directive 2026-10-11: stay on this device until Log out):
@@ -97,9 +97,9 @@ async function unwrapUnlockSecret(record) {
 
 /**
  * @param {{get(key:string):Promise<any>, set(key:string,value:any):Promise<void>,
- *          remove(key:string):Promise<void>}} storage
+ * remove(key:string):Promise<void>}} storage
  * @param {{now?():number, kdfParams?:object, lockManager?:object|null,
- *          requireCrossContextLock?:boolean, persistUnlock?:boolean}} [opts] - kdfParams and
+ * requireCrossContextLock?:boolean, persistUnlock?:boolean}} [opts] - kdfParams and
  *        lockManager are TEST hooks; persistUnlock is the hosted-wallet stay-signed-in flag.
  *        production callers get the vault defaults and the browser's origin-scoped Web Locks.
  */
@@ -258,7 +258,7 @@ export function createSessionKeyring(storage, opts = {}) {
 
   /** Serialise wallet access/replacement across every tab/worker on this wallet origin. Web Locks
    *  are available in current Chrome Android, Firefox Android, Safari/iOS 15.4+, and Edge.
-   *  A real browser without them must fail closed: a process-local mutex cannot prevent two
+   * A real browser without them must fail closed: a process-local mutex cannot prevent two
    *  tabs from both creating a different vault and leaving one user with an orphaned wallet. */
   function withVaultMutation(task) {
     if (vaultLockManager?.request) {
@@ -771,7 +771,7 @@ export function createSessionKeyring(storage, opts = {}) {
   }
 
   /** The x-only public key behind the connected account, for KasWare-parity getPublicKey.
-   *  Same gate as accountsFor: locked or unconnected answers nothing. */
+   * Same gate as accountsFor: locked or unconnected answers nothing. */
   async function publicKeyFor(origin) {
     return withConnectedAccount(origin, null, () => receive0.xonlyHex);
   }
@@ -813,7 +813,7 @@ export function createSessionKeyring(storage, opts = {}) {
       toAddress,
       amountSompi,
       ...(note ? { note } : {}),
-      changeAddress: receive0.address, // grokbot3 CC-13: change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
+      changeAddress: receive0.address, //  change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
       senderXonlyHex: receive0.xonlyHex,
     };
     return feeSompi === undefined || feeSompi === null
@@ -867,7 +867,7 @@ export function createSessionKeyring(storage, opts = {}) {
       amountSompi: params.amountSompi,
       feeSompi: built.feeSompi,
       toAddress: params.toAddress,
-      changeAddress: receive0.address, // grokbot3 CC-13: change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
+      changeAddress: receive0.address, //  change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
     }, 'Sign this Covex Wallet send');
     if (!review.ok) throw new Error(review.error);
     return {
@@ -876,7 +876,7 @@ export function createSessionKeyring(storage, opts = {}) {
   }
 
   /** Rebuild from the same parameters and sign, atomically. The WORKER calls this only
-   *  from the popup's explicit confirm - a page can never reach it. Deterministic:
+   * from the popup's explicit confirm - a page can never reach it. Deterministic:
    *  buildSendTransaction's selection is a stable largest-first sort, so the same utxos +
    *  params produce byte-identical inputs/outputs, and the signature is over the tx the
    *  worker just built from scratch, never a client-supplied one. */
@@ -891,7 +891,7 @@ export function createSessionKeyring(storage, opts = {}) {
         amountSompi: params.amountSompi,
         feeSompi: built.feeSompi,
         toAddress: params.toAddress,
-        changeAddress: receive0.address, // grokbot3 CC-13: change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
+        changeAddress: receive0.address, //  change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
       });
     } finally {
       zeroize(k.privateKey);
@@ -931,7 +931,7 @@ export function createSessionKeyring(storage, opts = {}) {
   }
 
   /** Sign a personal message (the Kaspa domain-separated scheme, see core/signMessage.js).
-   *  Approval-gated like every signature: the router parks it and the surface confirms. */
+   * Approval-gated like every signature: the router parks it and the surface confirms. */
   function signMessage({ message, options }) {
     requireUnlocked();
     // Wallet stream G10: options pick the hash (personal, sha256, blake2b), the scheme and the
@@ -978,7 +978,7 @@ export function createSessionKeyring(storage, opts = {}) {
     const preimage = preimageHex ? hexFromString(preimageHex) : undefined;
     const totalIn = (utxos || []).reduce((a, u) => a + BigInt(String(u.amountSompi)), 0n);
     // A MISSING FEE IS PRICED, NOT GUESSED. This defaulted to a flat 10000 sompi, which the
-    // node rejects for anything but the smallest shape ("under the required amount ... for
+    // node rejects for anything but the smallest shape ("under the required amount... for
     // compute mass"), and it did so silently: the caller looked correct and the transaction
     // died at broadcast blaming the fee. Absent an explicit fee, price the actual claim shape.
     const fee = feeSompi === undefined || feeSompi === null

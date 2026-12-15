@@ -147,7 +147,7 @@ export function startConnectSurface({ keyring, refresh }) {
     onPendingChange: renderPending,
   });
 
-  // owner t35u: opened by a site to answer ONE request (connect). The page shows only the approve
+  // opened by a site to answer ONE request (connect). The page shows only the approve
   // card, then closes itself or sends the tab back to the site. See requestMode.js.
   const requestFlow = createRequestFlow({
     win: window,
@@ -1248,7 +1248,7 @@ export function startConnectSurface({ keyring, refresh }) {
     // always already resolved by the time Approve is pressed.
     //
     // The result is NOT trusted to stay fresh forever and the promise is NOT allowed to become
-    // an unhandled rejection: both arms of .then park the outcome as a value, and the click
+    // an unhandled rejection: both arms of.then park the outcome as a value, and the click
     // re-reads if the prefetch failed or if the card has sat long enough for the set to move.
     // Keyed by request id so the re-renders this card gets for free (renderPending re-runs on
     // every wallet state change) reuse the read already in flight instead of starting another.
@@ -1296,7 +1296,7 @@ export function startConnectSurface({ keyring, refresh }) {
       preparing.remove();
       appendSendPreview(box, preview);
       if (preview.note) {
-        // Owner t184u: a payment note is written on chain with this payment. Show it in full,
+        // a payment note is written on chain with this payment. Show it in full,
         // it is what the payment is for (for example the address a Covex tier is credited to).
         const noteLabel = document.createElement('p');
         noteLabel.className = 'muted';

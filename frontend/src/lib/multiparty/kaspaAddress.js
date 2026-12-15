@@ -15,13 +15,13 @@
 // HONESTY RULES (load-bearing - a mis-decoded member key locks funds to a key
 // nobody holds):
 //   - The checksum is verified for real. No best-effort decode, ever.
-//   - Version coverage matches what the codebase can actually use: only
+// - Version coverage matches what the codebase can actually use: only
 //     PubKey/schnorr (version 0) payloads ARE member keys. ECDSA (version 1)
 //     and ScriptHash (version 8) addresses are structurally decoded but
 //     REJECTED with an actionable message - their payloads are not schnorr
 //     member keys and treating them as one would burn funds. Unknown versions
 //     are rejected outright rather than guessed at.
-//   - An x that is not on secp256k1 is rejected even if perfectly encoded:
+// - An x that is not on secp256k1 is rejected even if perfectly encoded:
 //     no signature can ever exist for it.
 
 import { schnorr } from '@noble/curves/secp256k1';
@@ -218,7 +218,7 @@ function conv8to5(bytes) {
  * Honesty rules inherited from the decoder:
  *   - PUBKEY payloads must be a real on-curve x (an off-curve x can never be signed for;
  *     encoding it would mint an address whose funds are unspendable).
- *   - MAINNET ONLY: the kaspa: prefix, same as everything else in this codebase.
+ * - MAINNET ONLY: the kaspa: prefix, same as everything else in this codebase.
  *
  * @param {Uint8Array} payload - version-specific payload (32-byte x-only for PUBKEY)
  * @param {{version?: number, prefix?: string}} [opts]

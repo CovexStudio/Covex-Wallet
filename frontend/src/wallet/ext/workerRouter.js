@@ -1,9 +1,9 @@
 // workerRouter.js - the service worker's message router, as a pure testable module.
 //
 // THIS IS THE PRIVILEGE BOUNDARY. Two classes of sender exist:
-//   - the extension's own pages (popup or popup.html in a tab): sender.id matches
+// - the extension's own pages (popup or popup.html in a tab): sender.id matches
 //     AND sender.origin/url is the exact origin of our bundled page;
-//   - content scripts relaying for web pages: sender.id matches but a tab is present -
+// - content scripts relaying for web pages: sender.id matches but a tab is present -
 //     may call PAGE_* ONLY, and their origin is taken from sender.origin/sender.url,
 //     NEVER from the message body (a page could write any origin it likes into a
 //     message; it cannot forge what chrome reports about the sender).

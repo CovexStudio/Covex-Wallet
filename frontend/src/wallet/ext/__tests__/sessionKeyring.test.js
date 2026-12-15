@@ -457,7 +457,7 @@ describe('send flows', () => {
     expect(JSON.stringify(result)).not.toContain('n,'); // no BigInt-literal leakage
   });
 
-  it('change returns to the P2PK signing address, the one balance, sites and coin merges read (grokbot3 CC-13)', async () => {
+  it('change returns to the P2PK signing address, the one balance, sites and coin merges read', async () => {
     const { kr } = fixture();
     await kr.importMnemonic(MNEMONIC, PASS);
     const state = await kr.getState();

@@ -29,7 +29,7 @@ import { deployPayload, expectedP2shScriptHex, hexToBytes, bytesToHex } from '..
 import { addressFromScriptHex, assertReviewAllowsSign, reviewBuiltTransaction } from './txReview.js';
 
 /** Change below this folds into the fee instead of minting a dust UTXO (KIP-9 storage mass). */
-export const DEPLOY_CHANGE_DUST_SOMPI = 3000000n; // grokbot3 CC-13: was 10000; smaller change is refused by the node (KIP-9 storage mass)
+export const DEPLOY_CHANGE_DUST_SOMPI = 3000000n; //  was 10000; smaller change is refused by the node (KIP-9 storage mass)
 
 const toHex = (b) => Array.from(b).map((x) => x.toString(16).padStart(2, '0')).join('');
 
@@ -59,7 +59,7 @@ export function covenantAddressFromRedeem(redeemHex, encodeP2sh) {
  * @param {bigint|string} p.feeSompi          - the network fee
  * @param {Uint8Array} p.privateKey           - the deployer key (all inputs are the deployer's)
  * @returns {{ restTransaction: object, sighashes: string[], p2shScriptHex: string,
- *             stakeSompi: string, changeSompi: string }}
+ * stakeSompi: string, changeSompi: string }}
  */
 export function buildAndSignCovenantDeploy(p) {
   const redeem = hexToBytes(p.redeemHex);
@@ -98,7 +98,7 @@ export function buildAndSignCovenantDeploy(p) {
     selected.push(u);
     totalIn += u.amount;
   }
-  // grokbot3 CC-13: a change coin under about 0.03 KAS breaks the node's KIP-9 storage mass
+  // a change coin under about 0.03 KAS breaks the node's KIP-9 storage mass
   // limit, so the whole send is refused. Take one more coin while one is left so the change is
   // a normal size; the fold below only applies when the wallet is being emptied.
   for (const u of pool) {

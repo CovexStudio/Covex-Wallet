@@ -107,7 +107,7 @@ export function hostedWalletWindowFeatures(hostWindow) {
 const WINDOW_NAME = 'covex-wallet';
 
 /** True when a window handle shows a page of the site itself (siteOrigin), which the
- *  cross-origin wallet never is. about:blank is a wallet window still loading, not a site page,
+ * cross-origin wallet never is. about:blank is a wallet window still loading, not a site page,
  *  and an unreadable location is the real wallet. */
 export function showsSitePage(win, siteOrigin) {
   if (!siteOrigin) return false;
@@ -310,7 +310,7 @@ export function createHostedWalletConnection(cfg) {
     walletWindow = iframeEl.contentWindow;
     return !!walletWindow;
   };
-  // CS-17 (2026-12-07): open is not enough. When the wallet cannot close its own connect window
+  // (2026-12-07): open is not enough. When the wallet cannot close its own connect window
   // it sends that window back to the site (requestMode.js), so the named wallet window can end
   // up showing a page of THIS site. HELLO posted to the wallet origin is then dropped by the
   // browser and every later signature waited 20 s for "Covex Wallet did not respond". The real
@@ -476,11 +476,11 @@ export function createHostedWalletConnection(cfg) {
         style.id = IFRAME_STYLE_ID;
         style.textContent = `
 #${IFRAME_OVERLAY_ID}{position:fixed;inset:0;z-index:2147483000;display:flex;align-items:center;justify-content:center;padding:20px;background:rgba(2,6,8,.78);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
-#${IFRAME_OVERLAY_ID} .covex-wallet-frame{position:relative;display:flex;flex-direction:column;width:min(460px,100%);height:min(780px,calc(100vh - 40px));height:min(780px,calc(100dvh - 40px));background:#070a0b;border:1px solid rgba(73,234,203,.32);border-radius:24px;overflow:hidden;box-shadow:0 32px 100px rgba(0,0,0,.72),0 0 0 1px rgba(255,255,255,.04)}
-#${IFRAME_OVERLAY_ID} .covex-wallet-header{position:relative;z-index:2;display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;min-height:60px;padding:12px 12px 8px;background:#070a0b;border-bottom:1px solid rgba(255,255,255,.08)}
-#${IFRAME_OVERLAY_ID} .covex-wallet-close{position:relative;min-width:44px;height:44px;padding:0 15px;border-radius:999px;border:1px solid rgba(255,255,255,.13);background:rgba(18,24,25,.96);color:#fff;font:650 12px/1 system-ui,sans-serif;letter-spacing:.01em;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.32);-webkit-tap-highlight-color:transparent}
-#${IFRAME_OVERLAY_ID} .covex-wallet-close:focus-visible{outline:2px solid #49eacb;outline-offset:2px}
-#${IFRAME_OVERLAY_ID} .covex-wallet-iframe{display:block;flex:1 1 auto;width:100%;min-height:0;border:0;background:#070a0b}
+#${IFRAME_OVERLAY_ID}.covex-wallet-frame{position:relative;display:flex;flex-direction:column;width:min(460px,100%);height:min(780px,calc(100vh - 40px));height:min(780px,calc(100dvh - 40px));background:#070a0b;border:1px solid rgba(73,234,203,.32);border-radius:24px;overflow:hidden;box-shadow:0 32px 100px rgba(0,0,0,.72),0 0 0 1px rgba(255,255,255,.04)}
+#${IFRAME_OVERLAY_ID}.covex-wallet-header{position:relative;z-index:2;display:flex;flex:0 0 auto;align-items:center;justify-content:flex-end;min-height:60px;padding:12px 12px 8px;background:#070a0b;border-bottom:1px solid rgba(255,255,255,.08)}
+#${IFRAME_OVERLAY_ID}.covex-wallet-close{position:relative;min-width:44px;height:44px;padding:0 15px;border-radius:999px;border:1px solid rgba(255,255,255,.13);background:rgba(18,24,25,.96);color:#fff;font:650 12px/1 system-ui,sans-serif;letter-spacing:.01em;cursor:pointer;box-shadow:0 6px 24px rgba(0,0,0,.32);-webkit-tap-highlight-color:transparent}
+#${IFRAME_OVERLAY_ID}.covex-wallet-close:focus-visible{outline:2px solid #49eacb;outline-offset:2px}
+#${IFRAME_OVERLAY_ID}.covex-wallet-iframe{display:block;flex:1 1 auto;width:100%;min-height:0;border:0;background:#070a0b}
 @media(max-width:640px){#${IFRAME_OVERLAY_ID}{align-items:stretch;justify-content:stretch;padding:0;background:#070a0b}#${IFRAME_OVERLAY_ID} .covex-wallet-frame{width:100%;height:100vh;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;box-shadow:none}#${IFRAME_OVERLAY_ID} .covex-wallet-header{min-height:calc(58px + env(safe-area-inset-top));padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) 8px max(10px,env(safe-area-inset-left))}#${IFRAME_OVERLAY_ID} .covex-wallet-close{height:44px;padding:0 16px}}
 @media(prefers-reduced-motion:no-preference){#${IFRAME_OVERLAY_ID}{animation:covexWalletFade .18s ease-out}#${IFRAME_OVERLAY_ID} .covex-wallet-frame{animation:covexWalletRise .24s cubic-bezier(.22,1,.36,1)}@keyframes covexWalletFade{from{opacity:0}to{opacity:1}}@keyframes covexWalletRise{from{opacity:0;transform:translateY(12px) scale(.985)}to{opacity:1;transform:none}}}`;
         (doc.head || doc.body).appendChild(style);
@@ -831,14 +831,14 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   /** Adopt the wallet window a PREVIOUS page context opened, or - when `create` allows it -
    *  open one into the same named target.
    *
-   *  WHY THIS EXISTS: the popup handle lives in page JS, so a reload of the SITE (or landing on
+   * WHY THIS EXISTS: the popup handle lives in page JS, so a reload of the SITE (or landing on
    *  /sandbox directly) forgets it while the wallet window sits right there, open and unlocked.
    *  Without adoption every request after a reload failed with "the wallet window is not open"
    *  - to a user looking at the open wallet window. window.open with an EMPTY url and the shared
-   *  window NAME is a lookup: an existing window comes back un-navigated (session intact); only
+   * window NAME is a lookup: an existing window comes back un-navigated (session intact); only
    *  when none exists does the browser create a blank one, which is either navigated to the
-   *  wallet (create: true, for requests where summoning the wallet is the point) or closed
-   *  again (create: false, so a background probe can never spawn a stray popup).
+   * wallet (create: true, for requests where summoning the wallet is the point) or closed
+   * again (create: false, so a background probe can never spawn a stray popup).
    */
   function gestureAllowsOpen() {
     try {
@@ -902,8 +902,8 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   /** Open the wallet window if it is not already there. MUST be reached synchronously from a
    *  user gesture the first time, or the browser blocks it.
    *
-   *  NO adoption probe here, deliberately: on a lookup MISS the browser CREATES a blank window,
-   *  so probing on the connect click flashed an about:blank popup at every first-time user.
+   * NO adoption probe here, deliberately: on a lookup MISS the browser CREATES a blank window,
+   * so probing on the connect click flashed an about:blank popup at every first-time user.
    *  Opening the wallet URL straight into the named target does the right thing in both cases -
    *  fresh window when none exists, and a navigation of the existing one when it does (which
    *  reloads it to the unlock screen; for the explicit Connect entry point that is honest).
@@ -924,7 +924,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   }
 
   /** Send THIS tab to the wallet's approve screen. The answer comes back in the address of the
-   *  page the person was on (lib/walletReturn.js). Only from a click: a page that navigates
+   * page the person was on (lib/walletReturn.js). Only from a click: a page that navigates
    *  somebody away unasked is worse than a blocked popup. */
   function startRedirect() {
     if (useIframe) return false;
@@ -1098,7 +1098,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
 
   /** One signature request carried whole in the wallet's address. On a phone the tab that asks
    *  may be paused while the wallet tab is in front, so nothing here depends on this tab talking
-   *  to the wallet first: the wallet reads the request from its own address, shows the approve
+   * to the wallet first: the wallet reads the request from its own address, shows the approve
    *  card, hands the answer to this tab and closes itself. When no window can open, this tab goes
    *  to the wallet and comes back to the same address with the answer. */
   function urlRequest(type, payload) {
@@ -1299,7 +1299,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       setSessionAddress(list.length > 0 ? list[0] : null);
       if (useIframe && list.length > 0) hideIframeOverlay();
     }
-    // grokbot3 CC-13 (owner t86u, t102u): on a phone the wallet is a full tab, and after the
+    // on a phone the wallet is a full tab, and after the
     // approval the player was left inside it with no easy way back to the event. Once the
     // wallet has answered a connect, signature or send, close that tab so the browser shows
     // the event tab again, exactly where it was. The unlocked session and the remembered
@@ -1359,7 +1359,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       return opened;
     },
     /** Close a window opened for an abandoned connect. This is local cancellation, not a
-     *  disconnect: durable permission and the remembered account remain until the wallet sends
+     * disconnect: durable permission and the remembered account remain until the wallet sends
      *  a positive revoke acknowledgement through provider.disconnect(). */
     close() {
       hideApprovalPrompt();

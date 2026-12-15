@@ -17,14 +17,14 @@
 // NOT the constructor's input shape. Dumped from the installed SDK build (version 1.0.2) rather
 // than inferred from its typings, because the two differ in exactly the ways that matter:
 //
-//   { "id", "version": 0,
-//     "inputs":  [ { "transactionId", "index", "sequence": "0", "sigOpCount": 1,
-//                    "signatureScript": "",
-//                    "utxo": { "address", "amount": "100000000",
-//                              "scriptPublicKey": "0000aa20<32 bytes>87",
+// { "id", "version": 0,
+// "inputs": [ { "transactionId", "index", "sequence": "0", "sigOpCount": 1,
+// "signatureScript": "",
+// "utxo": { "address", "amount": "100000000",
+// "scriptPublicKey": "0000aa20<32 bytes>87",
 //                              "blockDaaScore", "isCoinbase" } } ],
-//     "outputs": [ { "value": "99990000", "scriptPublicKey": "000020<32 bytes>ac" } ],
-//     "subnetworkId", "lockTime": "0", "gas": "0", "mass": "0", "payload": "<hex>" }
+// "outputs": [ { "value": "99990000", "scriptPublicKey": "000020<32 bytes>ac" } ],
+// "subnetworkId", "lockTime": "0", "gas": "0", "mass": "0", "payload": "<hex>" }
 //
 // Two details that a guessed parser gets wrong. The outpoint is FLATTENED onto the input
 // (transactionId/index at the top level, no previousOutpoint object), and a scriptPublicKey is
@@ -99,7 +99,7 @@ export function splitScriptPublicKey(spk, what) {
  *
  * @param {string|object} txJson
  * @returns {{version:number, inputs:Array, outputs:Array, lockTime:string, gas:string,
- *            payloadHex:string, subnetworkId:string, raw:object}}
+ * payloadHex:string, subnetworkId:string, raw:object}}
  */
 export function parseSafeJsonTx(txJson) {
   let obj = txJson;
@@ -373,7 +373,7 @@ export function previewSignPskt({ txJsonString, options }) {
  *
  * @param {object} args
  * @param {string} args.txJsonString
- * @param {object} args.options            - { signInputs: [{ index, sighashType }] }
+ * @param {object} args.options - { signInputs: [{ index, sighashType }] }
  * @param {Uint8Array} args.privateKey     - the account key that signs every requested input
  * @returns {{ signedJson: string, signatures: Array<{index:number, signatureHex:string}>, xonlyHex: string }}
  */

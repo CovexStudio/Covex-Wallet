@@ -14,7 +14,7 @@
 // stack uses, so agreement there pins our ACCOUNT_PATH to the real-world layout, not
 // just to our own reading of it.
 //
-// The wasm loading mirrors deploySighash.wasm.test.js (initSync on the .wasm.bin).
+// The wasm loading mirrors deploySighash.wasm.test.js (initSync on the.wasm.bin).
 // Mnemonics here are TEST FIXTURES derived from fixed entropy - never fund them.
 
 import { describe, it, expect, beforeAll } from 'vitest';

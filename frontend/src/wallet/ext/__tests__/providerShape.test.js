@@ -2,7 +2,7 @@
 //
 // The site's walletProviderCore.js is the consumer: requestProviderAccounts prefers
 // requestAccounts then getAccounts; looksLikeKaspaProvider probes signPskt/sendKaspa/
-// network; events are 'accountsChanged'/'networkChanged' with .on/.removeListener.
+// network; events are 'accountsChanged'/'networkChanged' with.on/.removeListener.
 // This suite runs the SITE'S OWN functions against OUR provider - the phase 2 oracle's
 // "existing provider-contract tests pass against OUR provider", made literal.
 

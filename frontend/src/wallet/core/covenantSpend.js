@@ -6,11 +6,11 @@
 // guarantee built in. Phase 3 of the plan.
 //
 // PURE JS, NO WASM. Three already-proven pure pieces compose here:
-//   - the sighash: lib/redeemer/spendSighash.js calcTxSighashHex (the general multi-input
+// - the sighash: lib/redeemer/spendSighash.js calcTxSighashHex (the general multi-input
 //     form, pinned byte-for-byte to the vendored Rust golden AND the wasm signer);
-//   - the satisfier: lib/redeemer/covenantRedeemer.js buildSatisfier + push65 + pushData,
+// - the satisfier: lib/redeemer/covenantRedeemer.js buildSatisfier + push65 + pushData,
 //     the exact wire forms the Rust builders emit;
-//   - the P2SH framing: satisfier || pushData(redeem), which is precisely what the wasm
+// - the P2SH framing: satisfier || pushData(redeem), which is precisely what the wasm
 //     payToScriptHashSignatureScript does (reimplemented here so the wallet stays
 //     wasm-free; the noBareWasm sweep covers this file).
 // The signature is @noble/curves schnorr over the sighash, exactly as sendTx.js signs a

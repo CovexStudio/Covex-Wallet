@@ -1,7 +1,7 @@
 // build.mjs - bundle the Covex Wallet extension for Chrome or Firefox Android.
 //
 // Run from frontend/ (where the dependencies live): `npm run build:extension`
-// or `node ../wallet/extension/build.mjs --target firefox-android`.
+// or `node../wallet/extension/build.mjs --target firefox-android`.
 // Every bundle is a self-contained IIFE: MV3 content scripts must be classic scripts,
 // and one uniform format keeps the zero-remote-code property trivially auditable - the
 // dist folder is the whole extension, no imports left to resolve at runtime.

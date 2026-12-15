@@ -33,7 +33,7 @@ import { deriveKip22Key } from '../kip22.js';
 const FIXTURE_PATH = fileURLToPath(new URL('../../../../../tests/fixtures/wallet-core-send.json', import.meta.url));
 const FIXTURE = JSON.parse(readFileSync(FIXTURE_PATH, 'utf8'));
 
-// The fixture wallet: the all-zero-entropy test mnemonic ("abandon ... about"). Its keys
+// The fixture wallet: the all-zero-entropy test mnemonic ("abandon... about"). Its keys
 // are published test material; anything sent to its addresses is gone.
 const seed = mnemonicSeed(entropyMnemonic(new Uint8Array(16)));
 const sender = deriveKey(seed, 0, 0);
@@ -211,7 +211,7 @@ describe('refusal paths (each one is money not lost)', () => {
   });
 
   it('keeps a single-input boundary spend available by disclosing the remainder as fee', () => {
-    // grokbot3 CC-13: a remainder under CHANGE_DUST_SOMPI would be an output the node refuses
+    // a remainder under CHANGE_DUST_SOMPI would be an output the node refuses
     // (KIP-9 storage mass), so with no other coin it is folded into the fee and disclosed.
     const oneOutputFee = sendFeeSompi(1, 1);
     const remainder = CHANGE_DUST_SOMPI - 1000n;
@@ -255,7 +255,7 @@ describe('refusal paths (each one is money not lost)', () => {
 
   it('keeps the boundary spend available when another input is too small to bridge the fee', () => {
     const oneOutputFee = sendFeeSompi(1, 1);
-    const remainder = CHANGE_DUST_SOMPI - 1000n; // grokbot3 CC-13: under the storage mass floor
+    const remainder = CHANGE_DUST_SOMPI - 1000n; //  under the storage mass floor
     const built = planSendTransaction({
       ...base(),
       utxos: [

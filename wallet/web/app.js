@@ -264,7 +264,7 @@ async function renderRoster(state) {
   if (switchBtn) switchBtn.setAttribute('aria-label', `${active ? active.label : 'Wallet'}. Switch wallet`);
   const freshLede = document.querySelector('[data-when="fresh"] .onboarding-lede');
 
-  // grokbot3 CS-30 R2: the line, the Log in button and the switch rows each name the wallet they act on.
+  // the line, the Log in button and the switch rows each name the wallet they act on.
   const unlockSubmit = $('unlock-submit');
   if (lockedLabel) {
     if (state?.hasVault && active) {
@@ -541,7 +541,7 @@ function paintBalance(sompi) {
 }
 
 
-// grokbot3 CC-13: older sends returned change to the KIP-22 hidden-key address, which the balance,
+// older sends returned change to the KIP-22 hidden-key address, which the balance,
 // MAX, coin count and Send never read, so that KAS looked gone. Read every address this wallet
 // spends from, and tag each coin with its script kind so the keyring signs it the right way.
 async function walletAddresses(state) {
@@ -942,7 +942,7 @@ $('replace-import-hex-form').onsubmit = async (ev) => {
     submit.disabled = false;
   }
 };
-// gb3wallet: receive shows the address on one line (middle truncated, tap for the full value) and
+// receive shows the address on one line (middle truncated, tap for the full value) and
 // can ask for an amount. The QR and the payment link are built here in the browser as a plain
 // kaspa: URI, so any Kaspa wallet can pay it. Nothing leaves the page.
 function receiveFull() { return $('receive-address-full').dataset.full || $('address').dataset.full || ''; }
@@ -1360,7 +1360,7 @@ function finishedTx(box, label, txid) {
   void trackTxStatus(txid, status);
 }
 
-// gb3wallet: after a send, read the public Kaspa API until the transaction is accepted, then show
+// after a send, read the public Kaspa API until the transaction is accepted, then show
 // how many blue blocks sit on top of it. Read only; stops after about two minutes or ten blocks.
 async function trackTxStatus(txid, el) {
   const base = publicApiBaseFor('mainnet');
@@ -1768,7 +1768,7 @@ $('set-autolock').addEventListener('change', () => {
   $('settings-form').requestSubmit();
 });
 
-// owner t35u: a site that sent the person here to connect adds request parameters to this
+// a site that sent the person here to connect adds request parameters to this
 // address. Keep the home screen out of the way from the first paint (connect.js decides for real).
 markRequestModeEarly(window);
 
@@ -1846,7 +1846,7 @@ async function bootWallet() {
 }
 void bootWallet();
 
-// grokbot3 CS-30 R3: the wallet name in the toolbar opens the Wallets list, so switching is one tap.
+// the wallet name in the toolbar opens the Wallets list, so switching is one tap.
 document.getElementById('wallet-switch')?.addEventListener('click', () => {
   activateWalletView('tools');
   setTimeout(() => document.getElementById('saved-wallets-heading')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);

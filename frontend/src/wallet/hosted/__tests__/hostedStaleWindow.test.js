@@ -1,4 +1,4 @@
-// CS-17: the connect window could not close itself and went back to a page of the site. The
+// the connect window could not close itself and went back to a page of the site. The
 // site still held that window as "the wallet", posted HELLO to the wallet origin (dropped by
 // the browser) and every later signature ended in "Covex Wallet did not respond".
 import { describe, it, expect, vi } from 'vitest';

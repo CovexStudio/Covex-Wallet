@@ -35,7 +35,7 @@ import { blake3 } from '@noble/hashes/blake3';
 
 export const PUBLIC_REST_BROADCAST_URL = 'https://api.kaspa.org/transactions';
 
-// TRANSACTIONS THAT CARRY A PAYLOAD (owner t184u, the Covex payment note). The public indexer's
+// TRANSACTIONS THAT CARRY A PAYLOAD. The public indexer's
 // `POST /transactions` drops the `payload` field before it reaches the node, so the node sees a
 // different transaction, the signature no longer matches and it is refused ("false stack entry
 // at end of script execution"; proven live 2026-12-04). Such a transaction is therefore never
@@ -59,7 +59,7 @@ function pageHasSameOriginApi() {
   return !!(loc && /^https?:$/.test(String(loc.protocol)));
 }
 
-// CC-WALLET-BROADCAST (grokbot2): on the wallet host its own /api/ is the PRO service, so
+// on the wallet host its own /api/ is the PRO service, so
 // /api/broadcast answers 404 there and every plain send used to start with a failed request
 // before the public path took it. The one relay that host carries is /api/broadcast-note (proxied
 // to the site relay, which takes any signed transaction, with or without a note). So a page on

@@ -7,7 +7,7 @@
 // write_var_bytes(&[])), because "Covex never emits" empty payloads - every covenant tx
 // carries a marker. A plain wallet send is the FIRST Covex transaction shape with an
 // empty payload, so the vendored calc cannot grade its digest (in debug builds it even
-// debug_asserts unreachable - the exact tripwire AGENTS.md rule 5 documents).
+// debug_asserts unreachable - the exact tripwire the check rule documents).
 //
 // The node runs the OFFICIAL rule, so the official rule is what the wallet must match.
 // This test proves it against the real wasm signer (compiled from the official source):

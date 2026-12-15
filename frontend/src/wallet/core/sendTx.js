@@ -31,9 +31,9 @@ import { kip22ScriptPublicKeyHex, kip22SignatureScriptHex } from './kip22.js';
 export const SOMPI_PER_KAS = 100000000n;
 
 /** Change below this folds into the fee instead of minting a micro-UTXO. POLICY, not
- *  consensus: KIP-9 storage mass makes tiny outputs disproportionately expensive to
+ * consensus: KIP-9 storage mass makes tiny outputs disproportionately expensive to
  *  spend later, so leaving them behind quietly costs the user more than the dust. */
-export const CHANGE_DUST_SOMPI = 3000000n; // grokbot3 CC-13: was 10000; smaller change is refused by the node (KIP-9 storage mass over 500000)
+export const CHANGE_DUST_SOMPI = 3000000n; //  was 10000; smaller change is refused by the node (KIP-9 storage mass over 500000)
 
 const toHex = (bytes) => Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
 
@@ -48,13 +48,13 @@ function toSompi(value, field) {
   return v;
 }
 
-/** PAYMENT NOTE (owner t184u). An optional short ASCII note the wallet writes into the
- *  transaction payload, e.g. `covex:tier:v1:BUILDER:kaspa:q...` so Covex credits a tier to the
+/* * PAYMENT NOTE. An optional short ASCII note the wallet writes into the
+ * transaction payload, e.g. `covex:tier:v1:BUILDER:kaspa:q...` so Covex credits a tier to the
  *  named address. Native transactions may carry arbitrary payload bytes since Crescendo
  *  (KIP-14); the sighash commits to it (spendSighash payload rule) and so does the txid
  *  (broadcast.js transactionIdFor). This wallet caps a note at MAX_SEND_NOTE_BYTES printable
- *  ASCII characters: far below the 100 KB standard size, so the fee rises only by its bytes.
- *  No note: the payload stays empty and the transaction is byte identical to before. */
+ * ASCII characters: far below the 100 KB standard size, so the fee rises only by its bytes.
+ * No note: the payload stays empty and the transaction is byte identical to before. */
 export const MAX_SEND_NOTE_BYTES = 200;
 
 export function normalizeSendNote(raw) {
@@ -83,7 +83,7 @@ export function p2pkScriptHex(xonlyHex) {
 }
 
 /** A recipient must be a real, checksum-valid mainnet address of a kind this wallet can
- *  pay: PubKey (schnorr), ECDSA, or P2SH. decodeKaspaAddress rejects everything else. */
+ * pay: PubKey (schnorr), ECDSA, or P2SH. decodeKaspaAddress rejects everything else. */
 function assertPayableAddress(address, label) {
   const { version } = decodeKaspaAddress(address);
   if (![ADDRESS_VERSION.PUBKEY, ADDRESS_VERSION.PUBKEY_ECDSA, ADDRESS_VERSION.SCRIPT_HASH].includes(version)) {
@@ -104,7 +104,7 @@ function assertPayableAddress(address, label) {
  * @param {string} p.changeAddress - where the remainder returns (the sender's own)
  * @param {string} p.senderXonlyHex - the key every selected UTXO is locked to
  * @returns {{ inputs: Array, outputs: Array, sighashes: string[], changeSompi: bigint,
- *             totalInSompi: bigint, feeSompi: bigint, foldedDustSompi: bigint }}
+ * totalInSompi: bigint, feeSompi: bigint, foldedDustSompi: bigint }}
  */
 export function buildSendTransaction(p) {
   const amount = toSompi(p.amountSompi, 'amountSompi');
@@ -169,7 +169,7 @@ export function buildSendTransaction(p) {
     selected.push(u);
     totalIn += u.amount;
   }
-  // grokbot3 CC-13: a change coin under about 0.03 KAS breaks the node's KIP-9 storage mass
+  // a change coin under about 0.03 KAS breaks the node's KIP-9 storage mass
   // limit, so the whole send is refused. Take one more coin while one is left so the change is
   // a normal size; the fold below only applies when the wallet is being emptied.
   for (const u of pool) {

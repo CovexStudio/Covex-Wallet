@@ -60,7 +60,7 @@ function hostOf(origin) {
  * @param {object} cfg
  * @param {Window} cfg.win
  * @param {string[]} cfg.allowedOrigins  - the origins a return URL may name
- * @param {boolean} [cfg.embedded]       - true inside a frame: a frame never answers requests
+ * @param {boolean} [cfg.embedded] - true inside a frame: a frame never answers requests
  * @param {(fn: () => void, ms: number) => unknown} [cfg.schedule]
  */
 export function createRequestFlow(cfg) {
