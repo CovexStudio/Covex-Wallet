@@ -1,33 +1,26 @@
-<div align="center">
+<p align="center">
+  <picture>
+    <source media="(max-width: 720px)" srcset="assets/readme/hero-narrow.png">
+    <img src="assets/readme/hero.png" alt="Covex Wallet. The key stays on the device." width="1050">
+  </picture>
+</p>
 
-```
-#     #  #####  #       #       ####### #######
-#  #  # #     # #       #       #          #
-# # # # ####### #       #       #####      #
-##   ## #     # #       #       #          #
-#     # #     # ####### ####### #######    #
-
-        Covex Wallet
-        the key stays on the device
-```
-
-[Open the wallet](https://wallet.covex.studio) · [Covex](https://github.com/CovexStudio/Covex) · [Recovery](https://github.com/CovexStudio/covex-recovery)
-
-</div>
+<p align="center">
+  <a href="https://wallet.covex.studio">Open the wallet</a>
+  ·
+  <a href="https://github.com/CovexStudio/Covex">Covex</a>
+  ·
+  <a href="https://github.com/CovexStudio/covex-recovery">Recovery</a>
+</p>
 
 Covex Wallet is a non-custodial Kaspa wallet. It creates or restores a seed, encrypts the vault on the device, sends KAS, and signs a covenant spend. The seed is not sent to Covex. The studio cannot read the vault, because the vault lives on another origin.
 
-```
-   covex.studio                         wallet.covex.studio
-   the page you are on                  the key you hold
-   ----------------                     -------------------
-   "please sign this"  -- postMessage -> review the exact spend
-                                         unlock the vault here
-                                         Schnorr sign here
-                        <- signature ---  the key never crosses
-   broadcast, or hand                    up to eight named vaults
-   the signed tx back                    one unlocked at a time
-```
+<p align="center">
+  <picture>
+    <source media="(max-width: 720px)" srcset="assets/readme/wallet-path-narrow.png">
+    <img src="assets/readme/wallet-path.png" alt="covex.studio asks for a signature and never sees the key. wallet.covex.studio unlocks the vault and makes the signature. The request crosses by postMessage: please sign this, review the exact spend, unlock the vault, Schnorr sign here. The key never crosses. Up to eight named vaults. One unlocked at a time." width="1050">
+  </picture>
+</p>
 
 ## Two doors, one library
 
