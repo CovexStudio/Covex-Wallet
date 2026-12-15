@@ -20,9 +20,11 @@ Sign a send, or the spend a Covex page asks for, from the hosted wallet or the e
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/wallet-path-narrow.png">
-    <img src="assets/readme/wallet-path.png" alt="The page sends the transaction, not a digest. The wallet rebuilds it and the sighash, unlocks argon2id and AES-GCM at m/44'/111111'/0', and returns 41, the 64-byte Schnorr signature, and 01. The key never crosses." width="1050">
+    <img src="assets/readme/wallet-path.png" alt="The page sends the transaction as JSON, not a digest. The browser sets the origin. The wallet rebuilds the inputs, outputs, and sighash, unlocks argon2id then AES-GCM at m/44'/111111'/0', and returns 41, the 64-byte Schnorr signature, and 01. The key never crosses." width="1050">
   </picture>
 </p>
+
+The site and the wallet are different origins, so the studio cannot read the vault. Hosted calls use `postMessage`. The marker is `covexHosted`, version 1: `hello`, `ready`, `request`, `response`, and `event`. No message uses a wildcard target. An empty allowlist refuses every origin. The extension envelope is `{ covex: 1, type, id, payload }`. A page reaches only `covex.page.*`. Unlock, import, and reveal are `covex.popup.*`, and the worker accepts those only from the extension's own origin.
 
 ## Two doors, one library
 
@@ -66,7 +68,7 @@ The built site is `wallet/web/dist/`. It is a build artifact. It is not committe
 <p align="center">
   <picture>
     <source media="(max-width: 720px)" srcset="assets/readme/sighash-narrow.png">
-    <img src="assets/readme/sighash.png" alt="Sighash fields in order. Version, previous outputs, sequences, sig-op counts, outpoint, previous script version, previous script, amount, sequence, sig-op count, outputs, lock time, subnetwork, gas, payload, type byte 01. An empty native payload hashes as 32 zero bytes." width="1050">
+    <img src="assets/readme/sighash.png" alt="Schnorr message in order. Fields 1 to 4 hash the whole transaction. Fields 5 to 10 are this input. Field 7 on a P2SH coin is the locking script aa 20 hash 87, not the redeem script. Fields 11 to 16 are the outputs, lock time, subnetwork, gas, payload, and type byte 01. An empty native payload hashes as 32 zero bytes." width="1050">
   </picture>
 </p>
 
