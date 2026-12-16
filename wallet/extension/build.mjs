@@ -1,7 +1,7 @@
 // build.mjs - bundle the Covex Wallet extension for Chrome or Firefox Android.
 //
 // Run from frontend/ (where the dependencies live): `npm run build:extension`
-// or `node../wallet/extension/build.mjs --target firefox-android`.
+// or `node ../wallet/extension/build.mjs --target firefox-android`.
 // Every bundle is a self-contained IIFE: MV3 content scripts must be classic scripts,
 // and one uniform format keeps the zero-remote-code property trivially auditable - the
 // dist folder is the whole extension, no imports left to resolve at runtime.
@@ -78,6 +78,10 @@ await bundle('popup/popup.js', 'popup.js');
 cpSync(path.join(HERE, manifestName), path.join(DIST, 'manifest.json'));
 cpSync(path.join(HERE, 'popup/popup.html'), path.join(DIST, 'popup.html'));
 cpSync(path.join(HERE, 'popup/popup.css'), path.join(DIST, 'popup.css'));
+// The popup header shows the wordmark, and the toolbar and store need the icon set. Without
+// these copies the packaged popup showed a broken image and Chrome fell back to a grey letter.
+cpSync(path.join(HERE, 'popup/wordmark.png'), path.join(DIST, 'wordmark.png'));
+cpSync(path.join(HERE, 'icons'), path.join(DIST, 'icons'), { recursive: true });
 
 // Zero-remote-code audit, mechanical: no http(s) URL may appear as a STRING LITERAL in
 // an executable file except the known read-only API base and the explorer link-out. The
