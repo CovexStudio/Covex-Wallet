@@ -21,7 +21,7 @@ import { PAGE_MESSAGES } from '../ext/messages.js';
 import { isAllowedSiteOrigin, normalizeOrigin } from './protocol.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
 import { normalizeSendNote } from '../core/sendTx.js';
-import { messageOptions, messageBytes, isPlainMessage } from '../core/signMessage.js';
+import { messageOptions, messageBytes, isPlainMessage, assertMessageSignable } from '../core/signMessage.js';
 
 export const HOSTED_APPROVAL_TIMEOUT_MS = 120_000;
 // A first-time owner may need to create a vault and record 24 recovery words before approving
@@ -489,6 +489,11 @@ export function createHostedRouter(cfg) {
         }
         const msgOptions = messageOptions(p.options);
         messageBytes(p.message, msgOptions);
+        // Guard fix 2026-12-16: a message that starts like a transaction signature hash is
+        // refused HERE, before anything is parked, so the site gets the refusal at once and no
+        // approval card opens. Before, the card showed the refusal with Approve disabled and
+        // never answered the site, so the call hung until the approval timed out.
+        assertMessageSignable(p.message, msgOptions);
         assertAdmissionCurrent(origin, requestEpoch);
         const authorizationSnapshot = typeof keyring.connectionAuthorizationSnapshot === 'function'
           ? await keyring.connectionAuthorizationSnapshot(origin)

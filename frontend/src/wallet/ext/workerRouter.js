@@ -33,7 +33,7 @@ import {
 } from './approvalContract.js';
 import { broadcastTransaction, transactionIdFor } from '../core/broadcast.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
-import { messageOptions, messageBytes, isPlainMessage } from '../core/signMessage.js';
+import { messageOptions, messageBytes, isPlainMessage, assertMessageSignable } from '../core/signMessage.js';
 
 export const APPROVAL_TIMEOUT_MS = APPROVAL_DECISION_TIMEOUT_MS;
 export const APPROVAL_KINDS = Object.freeze({ CONNECT: 'connect', SIGN_PSKT: 'signPskt', SEND: 'send', SIGN_MESSAGE: 'signMessage' });
@@ -1090,6 +1090,9 @@ export function createWorkerRouter({
         }
         const options = messageOptions(msg.payload.options);
         messageBytes(message, options);
+        // Guard fix 2026-12-16: refuse a message that starts like a transaction signature hash
+        // before it is parked, so the page gets the refusal at once and no popup opens.
+        assertMessageSignable(message, options);
         assertAdmissionCurrent(origin, requestEpoch);
         const authorizationSnapshot = typeof keyring.connectionAuthorizationSnapshot === 'function'
           ? await keyring.connectionAuthorizationSnapshot(origin)

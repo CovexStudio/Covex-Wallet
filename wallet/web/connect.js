@@ -1517,6 +1517,11 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       warn.textContent = `Covex Wallet will not sign this message: ${e.message}`;
       box.append(warn);
       approve.disabled = true;
+      // Guard fix 2026-12-16: a message the wallet will not sign is answered to the site at
+      // once with the reason, instead of waiting on a card nobody can approve.
+      if (typeof router.rejectApproval === 'function') {
+        Promise.resolve().then(() => router.rejectApproval(item.id, new Error(e.message))).catch(() => {});
+      }
       return;
     }
     const how = document.createElement('p');

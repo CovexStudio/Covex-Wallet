@@ -56,6 +56,9 @@ export function signPersonalMessage(message, privateKey) {
   if (!(privateKey instanceof Uint8Array) || privateKey.length !== 32) {
     throw new Error('signPersonalMessage needs the 32-byte account private key.');
   }
+  // Guard fix 2026-12-16: the plain personal path signs without messageDigest, so it checks
+  // the transaction tag guard itself.
+  if (typeof message === 'string' && message) assertMessageSignable(message, null);
   return toHex(schnorr.sign(personalMessageHash(message), privateKey));
 }
 
@@ -124,12 +127,26 @@ export function messageBytes(message, opts) {
 // tree before ea7afee2cfcb, so the current live shell does not carry it.
 const ECDSA_TX_TAG = sha256(new TextEncoder().encode('TransactionSigningHashECDSA'));
 const startsWithTxTag = (b) => b.length >= 32 && ECDSA_TX_TAG.every((x, i) => b[i] === x);
+// 2026-12-16 guard fix: a message that starts with the TEXT "TransactionSigningHashECDSA" is
+// refused too, whatever the hash, scheme or encoding. It is the name of the tag above, so it
+// reads like a transaction signature hash to a person, and no honest site asks to sign it.
+export const TX_TAG_TEXT = 'TransactionSigningHashECDSA';
+export const TX_TAG_REFUSAL = 'This message starts like a transaction signature hash, so it is not signed as a message.';
+const startsWithTxTagText = (b) => b.length >= TX_TAG_TEXT.length
+  && [...TX_TAG_TEXT].every((c, i) => b[i] === c.charCodeAt(0));
+/** Throws the refusal when a message may not be signed as a message. Checks the options first. */
+export function assertMessageSignable(message, rawOpts) {
+  const opts = messageOptions(rawOpts);
+  const b = messageBytes(message, opts);
+  if (startsWithTxTag(b) || startsWithTxTagText(b)) throw new Error(TX_TAG_REFUSAL);
+  return opts;
+}
 
 /** The 32 byte digest the wallet signs for a message under these options. */
 export function messageDigest(message, rawOpts) {
   const opts = messageOptions(rawOpts);
   const b = messageBytes(message, opts);
-  if (startsWithTxTag(b)) throw new Error('This message starts like a transaction signature hash, so it is not signed as a message.');
+  if (startsWithTxTag(b) || startsWithTxTagText(b)) throw new Error(TX_TAG_REFUSAL);
   if (opts.hash === 'sha256') return sha256(b);
   if (opts.hash === 'blake2b') return blake2b(b, { dkLen: 32 });
   return blake2b(b, { dkLen: 32, key: DOMAIN_KEY });
