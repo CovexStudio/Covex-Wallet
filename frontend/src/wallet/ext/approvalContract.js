@@ -10,6 +10,13 @@ export const APPROVAL_SITE_GRACE_MS = 5_000;
 export const APPROVAL_REQUEST_TIMEOUT_MS = APPROVAL_DECISION_TIMEOUT_MS + APPROVAL_RELAY_GRACE_MS;
 export const APPROVAL_SITE_TIMEOUT_MS = APPROVAL_REQUEST_TIMEOUT_MS + APPROVAL_SITE_GRACE_MS;
 
+// Audit W-06: a connect request has its own, longer window, the same 10 minutes the hosted
+// wallet gives it, because a first-time owner may have to create a vault and write down words
+// before approving. Signing, sending and message requests keep the 120 second window.
+export const APPROVAL_CONNECT_DECISION_TIMEOUT_MS = 10 * 60_000;
+export const APPROVAL_CONNECT_REQUEST_TIMEOUT_MS = APPROVAL_CONNECT_DECISION_TIMEOUT_MS + APPROVAL_RELAY_GRACE_MS;
+export const APPROVAL_CONNECT_SITE_TIMEOUT_MS = APPROVAL_CONNECT_REQUEST_TIMEOUT_MS + APPROVAL_SITE_GRACE_MS;
+
 export const APPROVAL_STORE_KEY = 'covex.pendingApprovals.v2';
 export const APPROVAL_STORE_VERSION = 2;
 // Definitively rejected records may age out. Any state whose transaction may have reached a
@@ -20,8 +27,13 @@ export const APPROVAL_TIMEOUT_ERROR = 'The request timed out waiting for approva
 export const APPROVAL_CANCELLED_ERROR = 'The request was cancelled before approval in the Covex Wallet popup.';
 export const APPROVAL_INTERRUPTED_ERROR = 'The wallet background restarted before this request was answered. Dismiss it and retry from the page.';
 
-export function approvalExpiresAt(createdAt) {
-  return Number(createdAt) + APPROVAL_DECISION_TIMEOUT_MS;
+/** The decision window for a request kind. Only connect gets the longer one. */
+export function approvalDecisionTimeoutMs(kind) {
+  return kind === 'connect' ? APPROVAL_CONNECT_DECISION_TIMEOUT_MS : APPROVAL_DECISION_TIMEOUT_MS;
+}
+
+export function approvalExpiresAt(createdAt, kind) {
+  return Number(createdAt) + approvalDecisionTimeoutMs(kind);
 }
 
 export function approvalRemainingMs(expiresAt, at = Date.now()) {

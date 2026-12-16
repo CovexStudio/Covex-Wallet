@@ -35,6 +35,9 @@ export const FOLLOW_UP_WAIT_MS = 3000;
 // A popup that no site talks to within this long is not a request after all (the opener went
 // away, or someone pasted the address). It turns into the ordinary wallet.
 export const IDLE_EXIT_MS = 15_000;
+// A popup Covex did talk to, but which still has no card on screen after this long, says so
+// instead of "Waiting for Covex" forever, and tells the person what to do.
+export const STUCK_HINT_MS = 20_000;
 
 /** Cosmetic, run before the first screen exists: keep the home screen from flashing while the
  *  page decides. connect.js decides for real and calls exitRequestMode if it cannot serve it. */
@@ -103,7 +106,16 @@ export function createRequestFlow(cfg) {
   }
 
   if (params.mode === REQUEST_MODES.POPUP) {
-    schedule(() => { if (!activity && !finished) exit(); }, IDLE_EXIT_MS);
+    schedule(() => {
+      if (finished) return;
+      if (!activity) { exit(); return; }
+      schedule(() => {
+        if (finished) return;
+        let cardOpen = false;
+        try { cardOpen = doc.body.classList.contains('approval-open'); } catch { cardOpen = false; }
+        if (!cardOpen) setSplash('Nothing to review yet', 'Covex has not sent a request to this window. Close it and press the button on Covex again.');
+      }, STUCK_HINT_MS - IDLE_EXIT_MS);
+    }, IDLE_EXIT_MS);
   }
 
   return {
@@ -118,6 +130,9 @@ export function createRequestFlow(cfg) {
       if (params.mode !== REQUEST_MODES.POPUP) return false;
       activity = true;
       held = true;
+      // The splash said "Connecting / Waiting for Covex" even when the window was opened for a
+      // move or a payment, which read as a hang. Say what is happening until the card opens.
+      if (!finished) setSplash('Opening request', 'Covex Wallet is preparing it for your review.');
       return true;
     },
     /** The follow-up request was answered and nothing else is waiting: finish the trip. */

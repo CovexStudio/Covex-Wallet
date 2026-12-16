@@ -61,3 +61,27 @@ describe('the shared extension approval deadline', () => {
     expect(createApprovalId(cryptoSource)).toBe('approval-000102030405060708090a0b0c0d0e0f');
   });
 });
+
+
+// Audit W-06 (2026-12-16): connect has its own window in the extension, as in the hosted wallet.
+import {
+  APPROVAL_CONNECT_DECISION_TIMEOUT_MS,
+  APPROVAL_CONNECT_REQUEST_TIMEOUT_MS,
+  APPROVAL_CONNECT_SITE_TIMEOUT_MS,
+  approvalDecisionTimeoutMs,
+} from '../approvalContract.js';
+
+describe('connect decision window', () => {
+  it('is 10 minutes for connect only, with the same relay and site grace as signing', () => {
+    expect(APPROVAL_CONNECT_DECISION_TIMEOUT_MS).toBe(600_000);
+    expect(approvalDecisionTimeoutMs('connect')).toBe(600_000);
+    for (const kind of ['signPskt', 'send', 'signMessage', undefined]) {
+      expect(approvalDecisionTimeoutMs(kind)).toBe(APPROVAL_DECISION_TIMEOUT_MS);
+    }
+    expect(APPROVAL_CONNECT_REQUEST_TIMEOUT_MS).toBe(APPROVAL_CONNECT_DECISION_TIMEOUT_MS + APPROVAL_RELAY_GRACE_MS);
+    expect(APPROVAL_CONNECT_SITE_TIMEOUT_MS).toBe(APPROVAL_CONNECT_REQUEST_TIMEOUT_MS + APPROVAL_SITE_GRACE_MS);
+    expect(approvalExpiresAt(100, 'connect')).toBe(100 + 600_000);
+    expect(approvalExpiresAt(100, 'signPskt')).toBe(100 + APPROVAL_DECISION_TIMEOUT_MS);
+    expect(approvalExpiresAt(100)).toBe(100 + APPROVAL_DECISION_TIMEOUT_MS);
+  });
+});

@@ -12,6 +12,7 @@ import { entropyMnemonic } from '../../core/derivation.js';
 import { transactionIdFor } from '../../core/broadcast.js';
 import {
   approvalStoreEnvelope,
+  APPROVAL_CONNECT_DECISION_TIMEOUT_MS,
   SEND_OPERATION_RETENTION_MS,
 } from '../approvalContract.js';
 
@@ -542,8 +543,8 @@ describe('the consent flow', () => {
     const { router } = await fixture({ routerOptions: { approvalStore, now: () => clock } });
     const request = router.route(makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 'expires'), PAGE);
     await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(router.pendingList()[0].expiresAt).toBe(clock + APPROVAL_TIMEOUT_MS);
-    clock += APPROVAL_TIMEOUT_MS + 1;
+    expect(router.pendingList()[0].expiresAt).toBe(clock + APPROVAL_CONNECT_DECISION_TIMEOUT_MS);
+    clock += APPROVAL_CONNECT_DECISION_TIMEOUT_MS + 1;
     const state = await router.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'after-expiry'), POPUP);
     expect(state.result.pending).toEqual([]);
     await expect(request).resolves.toMatchObject({ ok: false, error: expect.stringMatching(/timed out/) });
@@ -557,7 +558,7 @@ describe('the consent flow', () => {
     const request = router.route(makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 'connect-expiry-race'), PAGE);
     await new Promise((resolve) => setTimeout(resolve, 10));
     const id = router.pendingList()[0].id;
-    clock += APPROVAL_TIMEOUT_MS + 1;
+    clock += APPROVAL_CONNECT_DECISION_TIMEOUT_MS + 1;
     const approval = await router.route(makeRequest(
       POPUP_MESSAGES.APPROVE_CONNECT, { id, approved: true }, 'late-connect-approval',
     ), POPUP);
@@ -1724,5 +1725,87 @@ describe('popup flows ride the same router', () => {
     });
     expect(sign).not.toHaveBeenCalled();
     expect(ambiguousBroadcaster).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+// Audit W-01 (2026-12-16): the extension door uses the hosted scheme rule.
+describe('audit W-01: the extension refuses http pages', () => {
+  it('refuses an http sender before any approval is parked', async () => {
+    const { router, openApprovalUi } = await fixture();
+    const res = await router.route(
+      makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 901),
+      { id: RUNTIME, tab: { id: 7 }, origin: 'http://dapp.example' },
+    );
+    expect(res.ok).toBe(false);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(openApprovalUi).not.toHaveBeenCalled();
+    const state = await router.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 902), POPUP);
+    expect(state.result.pending || []).toHaveLength(0);
+  });
+
+  it('refuses http loopback in a shipped build', async () => {
+    const { router, openApprovalUi } = await fixture();
+    const res = await router.route(
+      makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 903),
+      { id: RUNTIME, tab: { id: 7 }, url: 'http://localhost:5173/app' },
+    );
+    expect(res.ok).toBe(false);
+    expect(openApprovalUi).not.toHaveBeenCalled();
+  });
+
+  it('allows http loopback only with the development flag, and never a remote http host', async () => {
+    const dev = await fixture({ routerOptions: { allowDevHttp: true } });
+    void dev.router.route(
+      makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 904),
+      { id: RUNTIME, tab: { id: 7 }, origin: 'http://localhost:5173' },
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    expect(dev.openApprovalUi).toHaveBeenCalled();
+    const remote = await fixture({ routerOptions: { allowDevHttp: true } });
+    const res = await remote.router.route(
+      makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 905),
+      { id: RUNTIME, tab: { id: 7 }, origin: 'http://dapp.example' },
+    );
+    expect(res.ok).toBe(false);
+  });
+
+  it('an https page still reaches the popup', async () => {
+    const { router, openApprovalUi } = await fixture();
+    void router.route(makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 906), PAGE);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(openApprovalUi).toHaveBeenCalled();
+    const state = await router.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 907), POPUP);
+    expect(state.result.pending[0]).toMatchObject({ kind: APPROVAL_KINDS.CONNECT, origin: 'https://dapp.example' });
+  });
+});
+
+
+describe('audit W-06: extension connect window', () => {
+  it('a connect request stays parked past 120 seconds and ends at 10 minutes', async () => {
+    const { router } = await fixture();
+    vi.useFakeTimers();
+    try {
+      const pageCall = router.route(makeRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, 951), PAGE);
+      pageCall.catch(() => {});
+      await vi.advanceTimersByTimeAsync(50);
+      const pendingNow = async () => (await router.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 952), POPUP)).result.pending;
+      const first = await pendingNow();
+      expect(first).toHaveLength(1);
+      expect(first[0].expiresAt - first[0].createdAt).toBe(600_000);
+      await vi.advanceTimersByTimeAsync(APPROVAL_TIMEOUT_MS + 5_000);
+      expect(await pendingNow()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(600_000 - APPROVAL_TIMEOUT_MS);
+      expect(await pendingNow()).toHaveLength(0);
+      const res = await pageCall;
+      expect(res.ok).toBe(false);
+      expect(res.error).toMatch(/timed out/);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('the signing window is still 120 seconds', () => {
+    expect(APPROVAL_TIMEOUT_MS).toBe(120_000);
   });
 });

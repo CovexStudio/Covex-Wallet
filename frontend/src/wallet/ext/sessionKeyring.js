@@ -11,10 +11,12 @@
 //     a determined attacker.
 //   - The unlocked seed lives in worker memory. MV3 workers die on idle; death IS a lock
 //     for the extension, and that is a feature.
-// - The hosted wallet (persistUnlock: true) also stores an AES-GCM wrapped copy of the
-//     live secret so a reload stays signed in until the user confirms Log out. The wrapping
-//     key sits beside the ciphertext. That is a convenience session, not a second vault.
-//     Logout, idle lock, and forgetWallet delete it. The extension worker does not set this.
+//   - The hosted wallet (persistUnlock: true) also stores an AES-GCM wrapped copy of the
+//     live secret so a reload stays signed in until the user confirms Log out. Since audit
+//     W-02 (2026-12-16) the wrapping key is a non-extractable WebCrypto key in IndexedDB
+//     (unlockKeyStore.js); the stored record carries only its id, never its bytes. That is a
+//     convenience session, not a second vault. Logout, idle lock, and forgetWallet delete the
+//     record and every key. The extension worker does not set this.
 //   - Pages NEVER get key material, balances of unconnected accounts, or refusal
 // messages that leak state. A page gets: its connection's addresses, and
 //     signatures the USER approved through the popup.
@@ -22,6 +24,7 @@
 // DEFAULTS (owner directive 2026-10-11: stay on this device until Log out):
 //   autoLockMinutes 0, network 'mainnet' (NOT changeable - the product is Kaspa-only).
 
+import { createIndexedDbKeyStore } from './unlockKeyStore.js';
 import { createVault, createVaultFromHex, unlockVault, zeroize } from '../core/keyring.js';
 import { generateWalletMnemonic, isValidMnemonic, mnemonicSeed, deriveReceiveKey, keyFromPrivateHex } from '../core/derivation.js';
 import { deriveKip22ReceiveKey, kip22RecordFromXonly } from '../core/kip22.js';
@@ -76,20 +79,36 @@ const STORE_KEYS = Object.freeze({
   CONNECTIONS: 'covex.connections.v1',
 });
 
-async function wrapUnlockSecret(bytes) {
-  const keyBytes = crypto.getRandomValues(new Uint8Array(32));
+const textBytes = (t) => new TextEncoder().encode(t);
+
+// Audit W-02: the wrapping key is a non-extractable AES-GCM CryptoKey kept in the key store
+// (IndexedDB in the browser). The stored record names it by keyId and never carries its bytes.
+// The vault fingerprint and kind are bound as additional data, so a record cannot be moved onto
+// another wallet's session.
+async function wrapUnlockSecret(bytes, keyStore, kind, vaultFingerprint) {
+  const aesKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const aesKey = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['encrypt']);
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, aesKey, bytes));
-  const wrappingKeyHex = bytesToHex(keyBytes);
-  zeroize(keyBytes);
-  return { wrappingKeyHex, ivHex: bytesToHex(iv), ctHex: bytesToHex(ct) };
+  const keyId = bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+  const ct = new Uint8Array(await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: textBytes(kind + ':' + vaultFingerprint) }, aesKey, bytes,
+  ));
+  await keyStore.put(keyId, aesKey);
+  return { keyId, ivHex: bytesToHex(iv), ctHex: bytesToHex(ct) };
 }
 
-async function unwrapUnlockSecret(record) {
-  const keyBytes = hexFromString(record.wrappingKeyHex);
+async function unwrapUnlockSecret(record, keyStore) {
   const iv = hexFromString(record.ivHex);
   const ct = hexFromString(record.ctHex);
+  if (record.v === 2) {
+    const aesKey = await keyStore.get(String(record.keyId || ''));
+    if (!aesKey) throw new Error('The unlock key is gone.');
+    return new Uint8Array(await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv, additionalData: textBytes(record.kind + ':' + record.vaultFingerprint) }, aesKey, ct,
+    ));
+  }
+  // Version 1 (before 2026-12-16) carried the key bytes in the record. Read once, then the
+  // session is rewritten as version 2 and the bytes are gone.
+  const keyBytes = hexFromString(record.wrappingKeyHex);
   const aesKey = await crypto.subtle.importKey('raw', keyBytes, 'AES-GCM', false, ['decrypt']);
   zeroize(keyBytes);
   return new Uint8Array(await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, aesKey, ct));
@@ -106,7 +125,12 @@ async function unwrapUnlockSecret(record) {
 export function createSessionKeyring(storage, opts = {}) {
   const now = opts.now ?? (() => Date.now());
   const kdfParams = opts.kdfParams; // undefined in production = keyring defaults
-  const persistUnlock = opts.persistUnlock === true;
+  // Stay signed in needs somewhere to keep a non-extractable key. With no key store (no
+  // IndexedDB) nothing is persisted and a reload locks, which fails closed.
+  const unlockKeyStore = opts.persistUnlock === true
+    ? (opts.unlockKeyStore === undefined ? createIndexedDbKeyStore() : opts.unlockKeyStore)
+    : null;
+  const persistUnlock = opts.persistUnlock === true && !!unlockKeyStore;
   const vaultLockManager = opts.lockManager === undefined
     ? globalThis.navigator?.locks
     : opts.lockManager;
@@ -168,7 +192,13 @@ export function createSessionKeyring(storage, opts = {}) {
     kip22Receive = null;
     unlockedVaultFingerprint = null;
     sessionDropped = true;
-    return enqueueUnlockSession(() => storage.remove(STORE_KEYS.UNLOCK));
+    return enqueueUnlockSession(() => dropStoredSession());
+  }
+
+  // Remove the record first, then every wrapping key. Logout, idle lock and forget all end here.
+  async function dropStoredSession() {
+    await storage.remove(STORE_KEYS.UNLOCK);
+    if (unlockKeyStore) { try { await unlockKeyStore.clear(); } catch { /* the record is already gone */ } }
   }
 
   async function persistUnlockSession() {
@@ -177,18 +207,27 @@ export function createSessionKeyring(storage, opts = {}) {
     if (!vaultFingerprint) return;
     const kind = hexKey ? 'hex' : 'seed';
     const secret = hexKey || seed;
-    const wrapped = await wrapUnlockSecret(secret);
+    const wrapped = await wrapUnlockSecret(secret, unlockKeyStore, kind, vaultFingerprint);
     sessionDropped = false;
     await enqueueUnlockSession(async () => {
-      if (!persistUnlock || locked() || sessionDropped) return;
+      if (!persistUnlock || locked() || sessionDropped) {
+        // Dropped while we were wrapping: the new key must not outlive the session.
+        try { await unlockKeyStore.remove(wrapped.keyId); } catch { /* best effort */ }
+        return;
+      }
+      const previous = await storage.get(STORE_KEYS.UNLOCK);
       await storage.set(STORE_KEYS.UNLOCK, {
-        v: 1,
+        v: 2,
         kind,
         vaultFingerprint,
-        wrappingKeyHex: wrapped.wrappingKeyHex,
+        keyId: wrapped.keyId,
         ivHex: wrapped.ivHex,
         ctHex: wrapped.ctHex,
       });
+      // The record now names the new key; the one it replaced is no longer needed.
+      if (previous && previous.keyId && previous.keyId !== wrapped.keyId) {
+        try { await unlockKeyStore.remove(previous.keyId); } catch { /* best effort */ }
+      }
     });
   }
 
@@ -203,14 +242,14 @@ export function createSessionKeyring(storage, opts = {}) {
     await unlockSessionWrite;
     if (!persistUnlock || sessionDropped || !locked()) return;
     const record = await storage.get(STORE_KEYS.UNLOCK);
-    if (!record || record.v !== 1) return;
+    if (!record || (record.v !== 1 && record.v !== 2)) return;
     const vaultFingerprint = await currentVaultFingerprint();
     if (!vaultFingerprint || record.vaultFingerprint !== vaultFingerprint) {
-      await storage.remove(STORE_KEYS.UNLOCK);
+      await dropStoredSession();
       return;
     }
     try {
-      const secret = await unwrapUnlockSecret(record);
+      const secret = await unwrapUnlockSecret(record, unlockKeyStore);
       if (record.kind === 'hex') {
         if (secret.length !== 32) throw new Error('Unlock session is the wrong length.');
         const parsed = keyFromPrivateHex(bytesToHex(secret));
@@ -241,8 +280,10 @@ export function createSessionKeyring(storage, opts = {}) {
       }
       unlockedVaultFingerprint = vaultFingerprint;
       touch();
+      // A version 1 record still held the key bytes. Rewrite it now as version 2.
+      if (record.v === 1) { try { await persistUnlockSession(); } catch { await dropStoredSession(); } }
     } catch {
-      await storage.remove(STORE_KEYS.UNLOCK);
+      await dropStoredSession();
     }
   }
 
@@ -859,7 +900,7 @@ export function createSessionKeyring(storage, opts = {}) {
         scriptHex: output.scriptHex,
       })),
       network: NETWORK,
-      // The note is part of what is signed, so it is part of the reviewed preview (t184u).
+      // The note is part of what is signed, so it is part of the reviewed preview.
       ...(built.note ? { note: built.note } : {}),
     };
     const review = reviewBuiltTransaction(built, {

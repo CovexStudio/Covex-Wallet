@@ -3059,3 +3059,52 @@ body.request-mode .dapp-request .req-actions { background: rgb(0, 0, 0) !importa
 @media (min-width: 1800px) { html { zoom: 1.25; } html, body, main[data-screen="wallet"] { min-height: calc(100vh / 1.25); min-height: calc(100dvh / 1.25); } .approval-sheet { max-height: calc((100dvh - 36px) / 1.25); } }
 @media (min-width: 2300px) { html { zoom: 1.6; } html, body, main[data-screen="wallet"] { min-height: calc(100vh / 1.6); min-height: calc(100dvh / 1.6); } .approval-sheet { max-height: calc((100dvh - 36px) / 1.6); } }
 @media (min-width: 3000px) { html { zoom: 2.2; } html, body, main[data-screen="wallet"] { min-height: calc(100vh / 2.2); min-height: calc(100dvh / 2.2); } .approval-sheet { max-height: calc((100dvh - 36px) / 2.2); } }
+
+/* Audit W-03: a listed origin that came in a link is not Official. */
+.approval-origin.is-link { border-color: var(--w7-gold-line); }
+.approval-origin.is-link .approval-site-badge { color: var(--kaspa-gold); background: var(--w7-gold-wash); border-color: var(--w7-gold-line); }
+.approval-origin small.approval-origin-note { margin: 6px 0 0; font: 500 12.5px/1.45 var(--font-sans); color: var(--muted, var(--faint)); }
+
+/* ── wallet pass 2 (2026-12-16): log in, disabled buttons, desktop home ─────────────────── */
+/* Log in: the line under the heading is a lede like the others, and Erase sits with the buttons. */
+main[data-screen="locked"] .unlock-wallet-label { margin: 0 0 16px; color: var(--text-2); font-size: 15px; font-weight: 400; line-height: 1.5; }
+main[data-screen="locked"] .add-wallet-row { margin: 12px 0 0; }
+main[data-screen="locked"] .replace-wallet { margin: 10px 0 0; padding: 0; border: 0 !important; border-radius: 0; background: transparent; }
+main[data-screen="locked"] .replace-wallet > summary {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; padding: 0 16px;
+  border: 1px solid var(--line); border-radius: 14px; color: var(--text-2); font-size: 15px; font-weight: 500; cursor: pointer;
+}
+main[data-screen="locked"] .replace-wallet > summary:hover { color: var(--text); border-color: var(--line-hover); }
+main[data-screen="locked"] .replace-wallet[open] > summary { border-color: rgba(248, 113, 113, 0.45); color: #fca5a5; }
+main[data-screen="locked"] .replace-wallet > :not(summary) { margin-top: 14px; }
+
+/* Disabled primary buttons read as switched off: flat, grey, no accent colour. */
+main button.primary:disabled,
+main .setup-form button[type="submit"]:disabled,
+.confirm-dialog button.primary:disabled {
+  opacity: 1; cursor: not-allowed; box-shadow: none;
+  color: #6f7585; background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(255, 255, 255, 0.08);
+}
+main button.primary:disabled:hover { background: rgba(255, 255, 255, 0.05); border-color: rgba(255, 255, 255, 0.08); }
+
+/* Desktop home: use the width and the height. The background stays plain black. */
+@media (min-width: 900px) {
+  main[data-screen="wallet"] { max-width: min(1200px, calc(100vw - 96px)); }
+  main[data-screen="wallet"] .wallet-stage { grid-template-columns: minmax(380px, 460px) minmax(0, 1fr); gap: 32px; align-items: start; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-stage { align-items: stretch; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero {
+    display: flex; flex-direction: column; padding: 36px 30px 30px !important;
+  }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance:not([data-state="unknown"]) { font-size: clamp(56px, 5vw, 76px); margin-top: 6px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance-meta { margin: 14px 0 0; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { margin-top: auto !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { margin-top: 14px; }
+  /* The right column fills the same height, so both cards end together. */
+  main[data-screen="wallet"] .wallet-workspace { display: flex; flex-direction: column; min-height: 0; }
+  main[data-screen="wallet"] .wallet-view[data-wallet-view="portfolio"]:not([hidden]) { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  main[data-screen="wallet"] .wallet-view[data-wallet-view="portfolio"] .asset-row { min-height: 72px; }
+  main[data-screen="wallet"] .wallet-view[data-wallet-view="portfolio"] .activity-panel { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+  main[data-screen="wallet"] .wallet-view[data-wallet-view="portfolio"] .activity-list {
+    flex: 1; min-height: 240px; display: flex; flex-direction: column; justify-content: center;
+  }
+}

@@ -570,3 +570,36 @@ describe('version 1 covenant continuation and multi-input signing (W-06 / W-05)'
     expect(() => previewSignPskt({ txJsonString: v1ContinuationTx({ computeBudget: 1.5 }), options: ALL_INPUT_0 })).toThrow(/computeBudget/i);
   });
 });
+
+
+// Audit W-05 (2026-12-16): a covenant-marked input must name the 35 byte lock.
+import { REDEEM_HEX } from '../../../lib/redeemer/__tests__/walletSignerFixtures.js';
+
+describe('audit W-05: covenant-marked inputs', () => {
+  const marked = (extra) => ({ signInputs: [{ index: 0, sighashType: SIGHASH_ALL, ...extra }] });
+  const withRedeemInSpk = () => {
+    const tx = JSON.parse(safeJsonSpend());
+    tx.inputs[0].utxo.scriptPublicKey = `0000${REDEEM_HEX}`;
+    return JSON.stringify(tx);
+  };
+
+  it('refuses a redeem script placed where the lock belongs', () => {
+    expect(() => previewSignPskt({ txJsonString: withRedeemInSpk(), options: marked({ p2sh: true }) }))
+      .toThrow(/35 byte script hash lock/);
+    expect(() => previewSignPskt({ txJsonString: withRedeemInSpk(), options: marked({ covenant: true }) }))
+      .toThrow(/35 byte script hash lock/);
+    expect(() => signPsktWithKey({ txJsonString: withRedeemInSpk(), options: marked({ p2sh: true }), privateKey: hexToBytes(DEPLOYER_PRIV) }))
+      .toThrow(/35 byte script hash lock/);
+  });
+
+  it('the real 35 byte lock still gives the same digest as before', () => {
+    const plain = previewSignPskt({ txJsonString: safeJsonSpend(), options: ALL_INPUT_0 });
+    const flagged = previewSignPskt({ txJsonString: safeJsonSpend(), options: marked({ p2sh: true }) });
+    expect(flagged.digests).toHaveLength(1);
+    expect(flagged.digests[0].sighashHex).toBe(plain.digests[0].sighashHex);
+  });
+
+  it('an unmarked input keeps the existing plain coin path', () => {
+    expect(previewSignPskt({ txJsonString: withRedeemInSpk(), options: ALL_INPUT_0 }).digests).toHaveLength(1);
+  });
+});

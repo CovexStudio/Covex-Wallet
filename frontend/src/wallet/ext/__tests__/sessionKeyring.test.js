@@ -4,7 +4,8 @@
 // milliseconds with no browser. KDF costs are the test-only fast profile; the production
 // defaults are pinned in keyring.test.js.
 
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, beforeEach } from 'vitest';
+import { createMemoryKeyStore } from '../unlockKeyStore.js';
 import { createSessionKeyring, DEFAULT_SETTINGS, NETWORK } from '../sessionKeyring.js';
 import { entropyMnemonic, mnemonicSeed, deriveReceiveKey } from '../../core/derivation.js';
 
@@ -499,27 +500,30 @@ describe('send flows', () => {
 });
 
 describe('hosted persistUnlock session', () => {
+  let KEYS;
+  beforeEach(() => { KEYS = createMemoryKeyStore(); });
+
   it('stays unlocked across a new keyring until lock', async () => {
     const storage = memStorage();
     const lockManager = sharedLockManager();
-    const first = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, lockManager });
+    const first = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS, lockManager });
     await first.importMnemonic(MNEMONIC, PASS);
-    const second = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, lockManager });
+    const second = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS, lockManager });
     expect(await second.getState()).toMatchObject({ locked: false, address: VECTOR_ADDR });
     await first.lock();
-    const third = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, lockManager });
+    const third = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS, lockManager });
     expect(await third.getState()).toMatchObject({ locked: true, hasVault: true, address: null });
   });
 
   it('create does not remember the session until rememberUntilLogout', async () => {
     const storage = memStorage();
     const lockManager = sharedLockManager();
-    const first = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, lockManager });
+    const first = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS, lockManager });
     await first.create(PASS);
-    const second = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, lockManager });
+    const second = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS, lockManager });
     expect(await second.getState()).toMatchObject({ locked: true, hasVault: true });
     await first.rememberUntilLogout();
-    const third = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, lockManager });
+    const third = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS, lockManager });
     expect((await third.getState()).locked).toBe(false);
   });
 
@@ -534,7 +538,7 @@ describe('hosted persistUnlock session', () => {
 
   it('keeps the wrapped session free of mnemonic words and the receive private key', async () => {
     const storage = memStorage();
-    const first = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true });
+    const first = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: KEYS });
     await first.importMnemonic(MNEMONIC, PASS);
     const dump = storage._dump();
     expect(dump).not.toContain('abandon');
@@ -551,5 +555,96 @@ describe('secret discipline', () => {
     expect(dump).not.toContain(PASS);
     // The receive-0 private key for this published wallet (from the phase 1 vectors).
     expect(dump).not.toContain('24cd8d2875e8e17e4f88fbc554834a89b7b3e0c6f9d84fae36883604359ba440');
+  });
+});
+
+describe('audit W-02: the stay-signed-in key is not in the stored record', () => {
+  const UNLOCK = 'covex.unlock.v1';
+  const lockManager = () => sharedLockManager();
+  const make = (storage, keys, lm) => createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: keys, lockManager: lm });
+
+  it('writes a version 2 record with a key id and no key bytes, and holds a non-extractable key', async () => {
+    const storage = memStorage(); const keys = createMemoryKeyStore();
+    const kr = make(storage, keys, lockManager());
+    await kr.importMnemonic(MNEMONIC, PASS);
+    const rec = await storage.get(UNLOCK);
+    expect(rec.v).toBe(2);
+    expect(rec).not.toHaveProperty('wrappingKeyHex');
+    expect(Object.keys(rec).sort()).toEqual(['ctHex', 'ivHex', 'keyId', 'kind', 'v', 'vaultFingerprint']);
+    expect(storage._dump()).not.toContain('wrappingKeyHex');
+    expect(keys._size()).toBe(1);
+    const key = await keys.get(rec.keyId);
+    expect(key.extractable).toBe(false);
+    await expect(crypto.subtle.exportKey('raw', key)).rejects.toThrow();
+  });
+
+  it('a reload with the same storage and key store stays signed in', async () => {
+    const storage = memStorage(); const keys = createMemoryKeyStore(); const lm = lockManager();
+    await make(storage, keys, lm).importMnemonic(MNEMONIC, PASS);
+    expect(await make(storage, keys, lm).getState()).toMatchObject({ locked: false, address: VECTOR_ADDR });
+  });
+
+  it('the stored record alone does not open the session', async () => {
+    const storage = memStorage(); const lm = lockManager();
+    await make(storage, createMemoryKeyStore(), lm).importMnemonic(MNEMONIC, PASS);
+    const stolen = make(storage, createMemoryKeyStore(), lm);
+    expect(await stolen.getState()).toMatchObject({ locked: true, hasVault: true, address: null });
+    expect(await storage.get(UNLOCK)).toBeUndefined();
+  });
+
+  it('log out removes the record and every key', async () => {
+    const storage = memStorage(); const keys = createMemoryKeyStore();
+    const kr = make(storage, keys, lockManager());
+    await kr.importMnemonic(MNEMONIC, PASS);
+    await kr.lock();
+    expect(await storage.get(UNLOCK)).toBeUndefined();
+    expect(keys._size()).toBe(0);
+  });
+
+  it('remembering again replaces the key instead of piling them up', async () => {
+    const storage = memStorage(); const keys = createMemoryKeyStore();
+    const kr = make(storage, keys, lockManager());
+    await kr.importMnemonic(MNEMONIC, PASS);
+    const first = (await storage.get(UNLOCK)).keyId;
+    await kr.rememberUntilLogout(); await kr.rememberUntilLogout();
+    expect(keys._size()).toBe(1);
+    expect((await storage.get(UNLOCK)).keyId).not.toBe(first);
+  });
+
+  it('without a key store nothing is stored and a reload locks', async () => {
+    const storage = memStorage(); const lm = lockManager();
+    const kr = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: null, lockManager: lm });
+    await kr.importMnemonic(MNEMONIC, PASS);
+    expect(await storage.get(UNLOCK)).toBeUndefined();
+    const again = createSessionKeyring(storage, { kdfParams: FAST, persistUnlock: true, unlockKeyStore: null, lockManager: lm });
+    expect((await again.getState()).locked).toBe(true);
+  });
+
+  it('a tampered record is refused and removed', async () => {
+    const storage = memStorage(); const keys = createMemoryKeyStore(); const lm = lockManager();
+    await make(storage, keys, lm).importMnemonic(MNEMONIC, PASS);
+    const rec = await storage.get(UNLOCK);
+    await storage.set(UNLOCK, { ...rec, kind: 'hex' });
+    expect((await make(storage, keys, lm).getState()).locked).toBe(true);
+    expect(await storage.get(UNLOCK)).toBeUndefined();
+    expect(keys._size()).toBe(0);
+  });
+
+  it('a version 1 record from before the fix is read once, then rewritten without the key bytes', async () => {
+    const storage = memStorage(); const keys = createMemoryKeyStore(); const lm = lockManager();
+    await make(storage, keys, lm).importMnemonic(MNEMONIC, PASS);
+    const rec = await storage.get(UNLOCK);
+    const hexOf = (u8) => [...u8].map((x) => x.toString(16).padStart(2, '0')).join('');
+    const raw = crypto.getRandomValues(new Uint8Array(32)); const iv = crypto.getRandomValues(new Uint8Array(12));
+    const k = await crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt']);
+    const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, k, mnemonicSeed(MNEMONIC)));
+    await storage.set(UNLOCK, { v: 1, kind: 'seed', vaultFingerprint: rec.vaultFingerprint, wrappingKeyHex: hexOf(raw), ivHex: hexOf(iv), ctHex: hexOf(ct) });
+    const fresh = createMemoryKeyStore();
+    const kr = make(storage, fresh, lm);
+    expect(await kr.getState()).toMatchObject({ locked: false, address: VECTOR_ADDR });
+    const migrated = await storage.get(UNLOCK);
+    expect(migrated.v).toBe(2);
+    expect(storage._dump()).not.toContain('wrappingKeyHex');
+    expect(fresh._size()).toBe(1);
   });
 });

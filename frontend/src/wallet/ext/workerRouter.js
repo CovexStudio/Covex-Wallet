@@ -50,6 +50,8 @@ export function createWorkerRouter({
   onPersistenceError = () => {},
   broadcastSignedTransaction = broadcastTransaction,
   computeTransactionId = transactionIdFor,
+  // Development builds only. The shipped extension never sets it, so http pages are refused.
+  allowDevHttp = false,
 }) {
   if (!keyring) throw new Error('createWorkerRouter needs the session keyring');
 
@@ -123,11 +125,20 @@ export function createWorkerRouter({
     try { onPersistenceError(error); } catch { /* reporting must not break routing */ }
   }
 
+  // Audit W-01: the same scheme rule as the hosted wallet. A plain http page can be rewritten by
+  // anyone on the network path, so it is not a page origin. A development build may opt in to
+  // http on the loopback hosts only.
+  function permittedPageScheme(parsed) {
+    if (parsed.protocol === 'https:') return true;
+    return allowDevHttp === true && parsed.protocol === 'http:'
+      && ['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname);
+  }
+
   function safePageOrigin(raw) {
     try {
       const value = String(raw);
       const parsed = new URL(value);
-      return /^https?:$/.test(parsed.protocol) && parsed.origin === value ? value : null;
+      return permittedPageScheme(parsed) && parsed.origin === value ? value : null;
     } catch { return null; }
   }
 
@@ -143,7 +154,7 @@ export function createWorkerRouter({
       : Number(raw.expiresAt);
     if (!id || !requestId || !origin || !knownKinds.has(raw.kind)) return null;
     if (!Number.isFinite(createdAt) || !Number.isFinite(expiresAt)) return null;
-    if (expiresAt !== approvalExpiresAt(createdAt) || approvalRemainingMs(expiresAt, now()) <= 0) return null;
+    if (expiresAt !== approvalExpiresAt(createdAt, raw.kind) || approvalRemainingMs(expiresAt, now()) <= 0) return null;
     return {
       id, requestId, kind: raw.kind, origin, createdAt, expiresAt,
       interrupted: true, payload: null, resolve: null, reject: null, timer: null,
@@ -356,8 +367,11 @@ export function createWorkerRouter({
 
   function senderOrigin(sender) {
     // chrome sets sender.origin (MV3) or sender.url; both are unforgeable by the page.
-    const raw = sender.origin || (sender.url ? new URL(sender.url).origin : '');
-    return /^https?:\/\//.test(raw) ? raw : null;
+    try {
+      const raw = sender.origin || (sender.url ? new URL(sender.url).origin : '');
+      if (!/^https?:\/\//.test(raw)) return null;
+      return permittedPageScheme(new URL(raw)) ? raw : null;
+    } catch { return null; }
   }
 
   // A hostile page can loop request calls; without bounds that grows the pending map
@@ -445,7 +459,7 @@ export function createWorkerRouter({
     const id = String(newApprovalId());
     if (!id || id.length > 200 || pending.has(id)) throw new Error('Could not create a unique approval request. Try again.');
     const createdAt = now();
-    const expiresAt = approvalExpiresAt(createdAt);
+    const expiresAt = approvalExpiresAt(createdAt, kind);
     const item = {
       id, requestId: String(requestId), kind, origin, payload, createdAt, expiresAt,
       boundAccount, connectionSnapshot, authorizationSnapshot,

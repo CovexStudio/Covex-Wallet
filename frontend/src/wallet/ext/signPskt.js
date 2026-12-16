@@ -254,7 +254,10 @@ export function normalizeSignInputs(options, inputCount) {
     if (scheme !== 'schnorr' && scheme !== 'ecdsa') {
       throw new Error(`Covex Wallet signs with schnorr or ecdsa; this request asked for ${scheme}.`);
     }
-    return { index, sighashType, scheme };
+    // Audit W-05: a caller may mark an input as a script hash (covenant) spend. The wallet then
+    // insists that the locking script it hashes is the 35 byte lock, aa 20 <hash> 87.
+    const p2sh = !!(entry && typeof entry === 'object' && (entry.p2sh === true || entry.covenant === true));
+    return p2sh ? { index, sighashType, scheme, p2sh } : { index, sighashType, scheme };
   });
 }
 
@@ -268,6 +271,13 @@ export function normalizeSignInputs(options, inputCount) {
 export function previewSignPskt({ txJsonString, options }) {
   const tx = parseSafeJsonTx(txJsonString);
   const wanted = normalizeSignInputs(options, tx.inputs.length);
+  for (const w of wanted) {
+    if (!w.p2sh) continue;
+    const inp = tx.inputs[w.index];
+    if (Number(inp.prevSpkVersion) !== 0 || !/^aa20[0-9a-f]{64}87$/.test(String(inp.prevSpkHex || '').toLowerCase())) {
+      throw new Error(`Input ${w.index} is marked as a covenant spend, but the locking script it names is not the 35 byte script hash lock. A signature over it could not move that coin, so Covex Wallet will not sign it.`);
+    }
+  }
   const digests = wanted.map(({ index, sighashType, scheme }) => {
     const params = {
       version: tx.version,

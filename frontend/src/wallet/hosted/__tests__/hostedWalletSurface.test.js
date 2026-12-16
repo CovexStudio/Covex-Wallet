@@ -6,6 +6,7 @@ import { describeLockingScript, OPCODE_EXECUTABLE, OPCODE_NAMES } from '../../..
 const root = new URL('../../../../../wallet/web/', import.meta.url);
 const html = readFileSync(fileURLToPath(new URL('index.html', root)), 'utf8');
 const connect = readFileSync(fileURLToPath(new URL('connect.js', root)), 'utf8');
+const requestTrust = readFileSync(fileURLToPath(new URL('requestTrust.js', root)), 'utf8');
 const css = readFileSync(fileURLToPath(new URL('style.css', root)), 'utf8');
 const app = readFileSync(fileURLToPath(new URL('app.js', root)), 'utf8');
 
@@ -253,7 +254,9 @@ describe('hosted wallet human checks', () => {
     expect(css).toContain('.open-covex');
     expect(css).toContain('max-width: 960px');
     expect(connect).toContain('describeLockingScript');
-    expect(connect).toContain('Covex attaches the covenant witness. This wallet signs.');
+    // Audit W-04 moved the seal sentences into requestTrust.js, which connect.js imports.
+    expect(connect).toContain("from './requestTrust.js'");
+    expect(requestTrust).toContain('Covex attaches the covenant witness. This wallet signs.');
     expect(app).toContain('function paintCovenantScript');
     expect(OPCODE_NAMES).toHaveLength(256);
     expect(OPCODE_EXECUTABLE.filter(Boolean)).toHaveLength(210);

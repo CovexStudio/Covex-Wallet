@@ -99,9 +99,8 @@ export function createHostedRouter(cfg) {
   const onPendingChange = cfg.onPendingChange || (() => {});
   const now = cfg.now || (() => Date.now());
   const approvalTimeoutMs = cfg.approvalTimeoutMs ?? HOSTED_APPROVAL_TIMEOUT_MS;
-  const connectApprovalTimeoutMs = cfg.connectApprovalTimeoutMs
-    ?? cfg.approvalTimeoutMs
-    ?? HOSTED_CONNECT_APPROVAL_TIMEOUT_MS;
+  // Audit W-06: connect has its own window. It never falls back to the signing override.
+  const connectApprovalTimeoutMs = cfg.connectApprovalTimeoutMs ?? HOSTED_CONNECT_APPROVAL_TIMEOUT_MS;
 
   const pending = new Map(); // id -> { id, kind, origin, payload, resolve, reject, createdAt, timer }
   const originAuthorizationTails = new Map();
@@ -147,8 +146,8 @@ export function createHostedRouter(cfg) {
   }
 
   function pendingList() {
-    return [...pending.values()].map(({ id, kind, origin, payload, createdAt }) => ({
-      id, kind, origin, payload, createdAt,
+    return [...pending.values()].map(({ id, kind, origin, payload, createdAt, via }) => ({
+      id, kind, origin, payload, createdAt, via,
     }));
   }
 
@@ -167,6 +166,7 @@ export function createHostedRouter(cfg) {
     boundAccount = null,
     connectionSnapshot = null,
     authorizationSnapshot = null,
+    via = 'message',
   ) {
     for (const p of pending.values()) {
       if (p.origin === origin && p.kind === kind) {
@@ -188,6 +188,7 @@ export function createHostedRouter(cfg) {
       }, kind === HOSTED_APPROVAL_KINDS.CONNECT ? connectApprovalTimeoutMs : approvalTimeoutMs);
       const pendingItem = {
         id, kind, origin, payload, boundAccount, connectionSnapshot, authorizationSnapshot,
+        via: via === 'link' ? 'link' : 'message',
         resolve, reject, createdAt: now(), timer,
       };
       pending.set(id, pendingItem);
@@ -368,7 +369,11 @@ export function createHostedRouter(cfg) {
     return normalized.startsWith('https://');
   }
 
-  async function handleRequest(type, payload, origin) {
+  // Audit W-03: meta.via is 'link' when the request came in the wallet's own address (a same
+  // tab or phone trip) rather than from a browser-stamped MessageEvent. The card then shows the
+  // origin as a link the wallet opened, never as a request the site itself sent.
+  async function handleRequest(type, payload, origin, meta = null) {
+    const via = meta && meta.via === 'link' ? 'link' : 'message';
     if (!originPermitted(origin)) {
       throw new Error(`${origin || 'This site'} is not allowed to connect to Covex Wallet.`);
     }
@@ -417,7 +422,7 @@ export function createHostedRouter(cfg) {
           ? await keyring.connectionApprovalSnapshot(origin)
           : null;
         assertAdmissionCurrent(origin, requestEpoch);
-        return parkForApproval(HOSTED_APPROVAL_KINDS.CONNECT, origin, {}, null, connectionSnapshot);
+        return parkForApproval(HOSTED_APPROVAL_KINDS.CONNECT, origin, {}, null, connectionSnapshot, null, via);
       }
 
       case PAGE_MESSAGES.GET_PUBLIC_KEY: {
@@ -497,6 +502,7 @@ export function createHostedRouter(cfg) {
           accounts[0] || authorizationSnapshot?.accountFingerprint || null,
           null,
           authorizationSnapshot,
+          via,
         );
       }
 
@@ -524,7 +530,7 @@ export function createHostedRouter(cfg) {
         return parkForApproval(HOSTED_APPROVAL_KINDS.SIGN_PSKT, origin, {
           txJsonString: p.txJsonString,
           options: p.options && typeof p.options === 'object' ? p.options : {},
-        }, accounts[0] || authorizationSnapshot?.accountFingerprint || null, null, authorizationSnapshot);
+        }, accounts[0] || authorizationSnapshot?.accountFingerprint || null, null, authorizationSnapshot, via);
       }
 
       case PAGE_MESSAGES.SEND_KASPA:
@@ -548,6 +554,7 @@ export function createHostedRouter(cfg) {
           accounts[0] || authorizationSnapshot?.accountFingerprint || null,
           null,
           authorizationSnapshot,
+          via,
         );
       }
 

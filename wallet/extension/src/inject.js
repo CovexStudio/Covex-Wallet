@@ -22,7 +22,7 @@ import {
   interruptedRequestError,
   makeRequest,
 } from '../../../frontend/src/wallet/ext/messages.js';
-import { APPROVAL_CANCELLED_ERROR, APPROVAL_REQUEST_TIMEOUT_MS } from '../../../frontend/src/wallet/ext/approvalContract.js';
+import { APPROVAL_CANCELLED_ERROR, APPROVAL_REQUEST_TIMEOUT_MS, APPROVAL_CONNECT_REQUEST_TIMEOUT_MS } from '../../../frontend/src/wallet/ext/approvalContract.js';
 
 const RELAY_TO_EXT = 'covex-relay:page->ext';
 const RELAY_TO_PAGE = 'covex-relay:ext->page';
@@ -65,7 +65,7 @@ function transport(type, payload) {
         type,
         'Covex Wallet did not respond. Open the extension and try again.',
       ));
-    }, APPROVAL_REQUEST_TIMEOUT_MS);
+    }, type === PAGE_MESSAGES.REQUEST_ACCOUNTS ? APPROVAL_CONNECT_REQUEST_TIMEOUT_MS : APPROVAL_REQUEST_TIMEOUT_MS);
     inflight.set(id, { resolve, reject, timer, type });
     window.postMessage({ channel: RELAY_TO_EXT, msg: makeRequest(type, payload, id) }, '*');
   });

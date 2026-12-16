@@ -251,7 +251,10 @@ async function renderPending(items) {
         el.textContent = 'Expired. Refreshing approval requests...';
         expired = true;
       } else {
-        el.textContent = `Approval expires in ${Math.ceil(remaining / 1000)} seconds.`;
+        const secs = Math.ceil(remaining / 1000);
+        el.textContent = secs > 120
+          ? `Approval expires in ${Math.ceil(secs / 60)} minutes.`
+          : `Approval expires in ${secs} seconds.`;
       }
     }
     if (expired) {

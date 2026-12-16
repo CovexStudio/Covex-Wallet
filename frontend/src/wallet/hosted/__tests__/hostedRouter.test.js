@@ -586,7 +586,8 @@ describe('connect is the only thing that mints an account', () => {
   });
 
   it('an unanswered request times out into a refusal instead of hanging forever', async () => {
-    const { router } = setup();
+    // Audit W-06: connect no longer borrows approvalTimeoutMs, so the short window is explicit.
+    const { router } = setup({ connectApprovalTimeoutMs: 50 });
     const { promise } = await park(router, () => router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, SITE));
     await expect(promise).rejects.toThrow(/timed out/);
     expect(router.pendingList()).toHaveLength(0);
@@ -847,5 +848,49 @@ describe('unknown methods', () => {
     const { router } = setup();
     await expect(router.handleRequest('covex.page.somethingElse', {}, SITE))
       .rejects.toThrow(/does not support/);
+  });
+});
+
+
+// Audit W-06 and W-03 (2026-12-16).
+describe('audit W-06: connect keeps its own window', () => {
+  it('stays parked for the 10 minute connect window when only approvalTimeoutMs is set', async () => {
+    vi.useFakeTimers();
+    try {
+      const { router } = setup({ approvalTimeoutMs: 50 });
+      const connect = router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, SITE);
+      connect.catch(() => {});
+      for (let i = 0; i < 6; i += 1) await Promise.resolve();
+      expect(router.pendingList()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(HOSTED_CONNECT_APPROVAL_TIMEOUT_MS - 1000);
+      expect(router.pendingList()).toHaveLength(1);
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(router.pendingList()).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('audit W-03: a request that came in a link is marked', () => {
+  it('a link request carries via link, a browser message carries via message', async () => {
+    const a = setup({ approvalTimeoutMs: 5_000 });
+    a.router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, SITE, { via: 'link' }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(a.router.pendingList()[0]).toMatchObject({ origin: SITE, via: 'link' });
+    a.router.cancelAll(new Error('done'));
+    const b = setup({ approvalTimeoutMs: 5_000 });
+    b.router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, SITE).catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(b.router.pendingList()[0]).toMatchObject({ origin: SITE, via: 'message' });
+    b.router.cancelAll(new Error('done'));
+  });
+
+  it('a caller cannot pick any other provenance value', async () => {
+    const { router } = setup({ approvalTimeoutMs: 5_000 });
+    router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, SITE, { via: 'official' }).catch(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    expect(router.pendingList()[0].via).toBe('message');
+    router.cancelAll(new Error('done'));
   });
 });

@@ -117,10 +117,19 @@ export function messageBytes(message, opts) {
   return b;
 }
 
+// The ECDSA transaction signature hash is sha256(sha256("TransactionSigningHashECDSA") || the
+// Schnorr transaction hash). A message that starts with that tag would hash to a real ECDSA
+// transaction digest, so signing it could sign a spend. No message may start with the tag.
+// Restored 2026-12-16: this guard was live in wallet f48d41697bb0 and was lost from the shared
+// tree before ea7afee2cfcb, so the current live shell does not carry it.
+const ECDSA_TX_TAG = sha256(new TextEncoder().encode('TransactionSigningHashECDSA'));
+const startsWithTxTag = (b) => b.length >= 32 && ECDSA_TX_TAG.every((x, i) => b[i] === x);
+
 /** The 32 byte digest the wallet signs for a message under these options. */
 export function messageDigest(message, rawOpts) {
   const opts = messageOptions(rawOpts);
   const b = messageBytes(message, opts);
+  if (startsWithTxTag(b)) throw new Error('This message starts like a transaction signature hash, so it is not signed as a message.');
   if (opts.hash === 'sha256') return sha256(b);
   if (opts.hash === 'blake2b') return blake2b(b, { dkLen: 32 });
   return blake2b(b, { dkLen: 32, key: DOMAIN_KEY });

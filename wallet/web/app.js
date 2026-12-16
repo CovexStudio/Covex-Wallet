@@ -431,13 +431,16 @@ async function refresh({ state: knownState = null, focusScreen = null, preserveE
     const state = knownState || await kr.getState();
     if (!state.hasVault) {
       stopBalancePoll();
+      resetBalanceView('');
       app.dataset.screen = 'fresh';
     } else if (state.locked) {
       stopBalancePoll();
+      resetBalanceView('');
       app.dataset.screen = 'locked';
     }
     else {
       app.dataset.screen = 'wallet';
+      if (balanceAddress !== state.address) resetBalanceView(state.address);
       // The bridge card renders only for a DIRECT visit. window.opener is a poor test for that
       // (it dies when the opening tab closes, and a reconnect from a fresh tab has none), so the
       // real signal is whether a site is actually in conversation with this wallet. connect.js
@@ -527,6 +530,26 @@ function stampBalanceLive(ok) {
 }
 
 let lastBalanceSompi = null;
+// The address the balance card currently belongs to. Logging in to Wallet 2 right after Wallet 3
+// briefly showed Wallet 3's balance (the old figure stayed in the card until the new read came
+// back), and a read started for the previous wallet could still land after the switch. The card
+// is cleared when the address changes, and a read for any other address is dropped.
+let balanceAddress = '';
+
+function resetBalanceView(address) {
+  balanceAddress = String(address || '');
+  lastBalanceSompi = null;
+  const balance = $('balance');
+  if (balance) {
+    balance.dataset.state = 'loading';
+    balance.textContent = '…';
+  }
+  if ($('asset-kas-amount')) $('asset-kas-amount').textContent = '…';
+  if ($('send-available')) $('send-available').textContent = 'Loading...';
+  if ($('balance-live')) $('balance-live').hidden = true;
+  const list = $('history-list');
+  if (list && historyAddress !== balanceAddress) list.replaceChildren(historyLoadingRows());
+}
 
 /** Big number plus a smaller unit, and the same amount in the Assets row. */
 function paintBalance(sompi) {
@@ -564,6 +587,7 @@ async function loadBalance(address, { quiet = false } = {}) {
     const parts = await Promise.all(addrs.map((a) => fetchAddressBalanceSompi(a, 'mainnet')));
     const sompi = parts.reduce((t, x) => t + BigInt(String(x)), 0n);
     const exactBalance = BigInt(String(sompi));
+    if (address !== balanceAddress) return;
     $('balance').dataset.state = 'ready';
     paintBalance(exactBalance);
     if (lastBalanceSompi !== null && lastBalanceSompi !== exactBalance) void loadHistory(address, { quiet: true });
@@ -571,6 +595,7 @@ async function loadBalance(address, { quiet = false } = {}) {
     $('send-available').textContent = `${sompiInputValue(exactBalance)} KAS`;
     stampBalanceLive(true);
   } catch {
+    if (address !== balanceAddress) return;
     $('balance').dataset.state = 'unknown';
     $('balance').textContent = 'Unavailable';
     $('asset-kas-amount').textContent = 'Unavailable';
@@ -1833,6 +1858,9 @@ function activateSetupTab(name) {
   $('setup-tab-restore').setAttribute('aria-selected', String(!create));
   $('setup-create').hidden = !create;
   $('setup-restore').hidden = create;
+  // The page title follows the tab, so Restore existing is not headed New wallet.
+  const heading = $('fresh-heading');
+  if (heading) heading.textContent = create ? 'New wallet' : 'Restore wallet';
 }
 $('setup-tab-create').onclick = () => activateSetupTab('create');
 $('setup-tab-restore').onclick = () => activateSetupTab('restore');

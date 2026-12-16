@@ -39,6 +39,7 @@ import {
 } from '../../frontend/src/wallet/hosted/sendJournal.js';
 import { describeLockingScript } from './scriptReadout.js';
 import { reviewSignRequest } from './requestReview.js';
+import { originTrust, sealLine } from './requestTrust.js';
 import { messageWords, messageDigest } from '../../frontend/src/wallet/core/signMessage.js';
 import { formatKas, middleTruncate } from './walletView.js';
 import { schnorrXonlyHexFromAddress } from '../../frontend/src/lib/multiparty/kaspaAddress.js';
@@ -192,8 +193,16 @@ export function startConnectSurface({ keyring, refresh }) {
   function renderTransactionRecovery() {
     if (!recoverySurface) return;
     const journalStatus = sendJournal.status();
+    // A window a site opened for one request shows that request, not old receipts. Accepted
+    // receipts stay in Recent activity on the wallet home; anything still unsettled (result
+    // unknown, being checked, ready for recovery) keeps showing here because it guards money.
+    const requestWindow = typeof document !== 'undefined' && document.body
+      && document.body.classList.contains('request-mode');
+    const shownOperations = requestWindow
+      ? journalStatus.operations.filter((operation) => operation.state !== 'accepted')
+      : journalStatus.operations;
     recoverySurface.textContent = '';
-    if (journalStatus.available && journalStatus.operations.length === 0) {
+    if (journalStatus.available && shownOperations.length === 0) {
       recoverySurface.hidden = true;
       return;
     }
@@ -207,7 +216,7 @@ export function startConnectSurface({ keyring, refresh }) {
       warning.textContent = `${journalStatus.error} New payments and covenant claims are disabled until the wallet is reloaded with working local storage.`;
       recoverySurface.append(warning);
     }
-    for (const operation of journalStatus.operations) {
+    for (const operation of shownOperations) {
       const noun = operation.operationType === 'covenant' ? 'Covenant recovery' : 'Payment';
       const item = document.createElement('article');
       item.className = `transaction-record state-${operation.state}`;
@@ -383,7 +392,7 @@ export function startConnectSurface({ keyring, refresh }) {
     urlRequestOpen = true;
     requestFlow.noteActivity();
     requestFlow.holdOpen();
-    router.handleRequest(urlRequest.type, urlRequest.payload, requestFlow.params.siteOrigin)
+    router.handleRequest(urlRequest.type, urlRequest.payload, requestFlow.params.siteOrigin, { via: 'link' })
       .then((result) => deliverUrl(true, result), (error) => deliverUrl(false, error));
   }
   const splashClose = document.getElementById('request-splash-close');
@@ -403,7 +412,8 @@ export function startConnectSurface({ keyring, refresh }) {
 
   if (requestFlow.active && requestFlow.mode === 'redirect' && !urlRequest) {
     const siteOrigin = requestFlow.params.siteOrigin;
-    router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, siteOrigin).then((accounts) => {
+    // Audit W-03: a same-tab connect also arrives without a MessageEvent, so it is a link too.
+    router.handleRequest(PAGE_MESSAGES.REQUEST_ACCOUNTS, {}, siteOrigin, { via: 'link' }).then((accounts) => {
       const first = Array.isArray(accounts) ? accounts[0] : null;
       requestFlow.finish({ status: first ? 'ok' : 'no', address: first });
     }, () => {
@@ -615,13 +625,74 @@ export function startConnectSurface({ keyring, refresh }) {
       }
       holdApprovalForSetup = false;
       setSetupHoldNotice(false);
-      paintPendingItem(queued, state, latest.length);
+      try {
+        paintPendingItem(queued, state, latest.length);
+      } catch (error) {
+        paintUnreadableItem(queued, error);
+      }
     }).catch(() => {
       if (gen !== renderPendingGen) return;
       holdApprovalForSetup = true;
       setSetupHoldNotice(true);
       closeApprovalDialog();
     });
+  }
+
+  // A card that threw while it was being built used to leave the request window on the
+  // "Connecting / Waiting for Covex" splash for good: the error fell into the catch above, which
+  // only knows about locked or brand-new wallets, and that notice is hidden on the wallet screen.
+  // Show a refusal card instead. The request is named, nothing can be approved, and Decline
+  // answers the site at once so its button stops spinning.
+  function paintUnreadableItem(item, error) {
+    card.textContent = '';
+    const sheet = document.createElement('section');
+    sheet.className = 'approval-sheet approval-unreadable';
+    const h = document.createElement('h2');
+    h.id = 'wallet-request-title';
+    h.textContent = 'Request Covex Wallet cannot show';
+    card.setAttribute('aria-labelledby', h.id);
+    // Same top line as every other card: the Covex Wallet mark and the close button.
+    const top = document.createElement('div');
+    top.className = 'approval-topline';
+    const brand = document.createElement('div');
+    brand.className = 'approval-brand';
+    const logo = document.createElement('img');
+    logo.className = 'approval-logo';
+    logo.src = 'icons/icon-192.png?v=logo322';
+    logo.width = 22;
+    logo.height = 22;
+    logo.alt = '';
+    const brandLabel = document.createElement('span');
+    brandLabel.textContent = 'Covex Wallet';
+    brand.append(logo, brandLabel);
+    const closeX = document.createElement('button');
+    closeX.type = 'button';
+    closeX.className = 'approval-x';
+    closeX.setAttribute('aria-label', 'Close and decline');
+    closeX.setAttribute('title', 'Close');
+    closeX.innerHTML = '<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>';
+    const topEnd = document.createElement('div');
+    topEnd.className = 'approval-topline-end';
+    topEnd.append(closeX);
+    top.append(brand, topEnd);
+    const from = document.createElement('p');
+    from.className = 'approval-note';
+    from.textContent = 'From ' + String(item && item.origin ? item.origin : 'an unknown site');
+    const warn = document.createElement('p');
+    warn.className = 'warn';
+    const reason = error && error.message ? ' (' + String(error.message) + ')' : '';
+    warn.textContent = 'Covex Wallet could not show this request' + reason + ', so it will not sign it. Decline and ask the site to try again.';
+    const actions = document.createElement('div');
+    actions.className = 'req-actions';
+    const decline = document.createElement('button');
+    decline.type = 'button';
+    decline.textContent = 'Decline';
+    decline.onclick = () => router.settleApproval(item.id, false).catch(() => {});
+    closeX.onclick = () => decline.click();
+    actions.append(decline);
+    sheet.append(top, h, from, warn, actions);
+    card.append(sheet);
+    openApprovalDialog(sheet, decline);
   }
 
   function paintPendingItem(item, state, queueLength) {
@@ -670,9 +741,10 @@ export function startConnectSurface({ keyring, refresh }) {
     // The site identity chip. Only the exact origin string is trusted: a site's own favicon or
     // name could imitate Covex, so Covex origins get the local Covex mark and every other origin
     // gets a plain letter mark plus a "Not Covex" label next to the exact origin.
-    const knownSite = isAllowedSiteOrigin(item.origin, ALLOWED_SITE_ORIGINS);
+    const trust = originTrust(item.origin, item.via, isAllowedSiteOrigin(item.origin, ALLOWED_SITE_ORIGINS));
+    const knownSite = trust.known;
     const who = document.createElement('div');
-    who.className = `approval-origin ${knownSite ? 'is-known' : 'is-other'}`;
+    who.className = `approval-origin ${trust.className}`;
     const mark = document.createElement('span');
     mark.className = 'approval-site-mark';
     mark.setAttribute('aria-hidden', 'true');
@@ -694,9 +766,15 @@ export function startConnectSurface({ keyring, refresh }) {
     const originValue = document.createElement('code');
     originValue.textContent = item.origin;
     originCopy.append(originLabel, originValue);
+    if (trust.note) {
+      const linkNote = document.createElement('small');
+      linkNote.className = 'approval-origin-note';
+      linkNote.textContent = trust.note;
+      originCopy.append(linkNote);
+    }
     const siteBadge = document.createElement('span');
     siteBadge.className = 'approval-site-badge';
-    siteBadge.textContent = knownSite ? 'Official' : 'Not Covex';
+    siteBadge.textContent = trust.badge;
     who.append(mark, originCopy, siteBadge);
     const risk = approvalRisk(item);
     const riskBox = document.createElement('div');
@@ -1776,12 +1854,17 @@ export function startConnectSurface({ keyring, refresh }) {
       approve.disabled = true;
       return;
     }
+    // Audit W-04: a review that could not be built never gets the full seal sentence. Approve
+    // stays off, the same as a transaction the wallet cannot read.
+    const seal = sealLine(review);
     const note = document.createElement('p');
-    note.className = 'review-seal';
-    note.textContent = !review || review.sealsAll
-      ? 'The signature commits to every input, output, amount, and fee shown here. Covex attaches the covenant witness. This wallet signs.'
-      : 'Some signatures here leave part of the transaction open, as said above. Covex attaches the covenant witness. This wallet signs.';
+    note.className = seal.approve ? 'review-seal' : 'warn';
+    note.textContent = seal.text;
     box.append(note);
+    if (!seal.approve) {
+      approve.disabled = true;
+      return;
+    }
     approve.onclick = () => run(approve, async () => {
       const { signedJson } = await router.runApprovalCurrent(
         item.id,
