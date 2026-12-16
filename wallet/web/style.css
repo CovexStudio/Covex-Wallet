@@ -1893,7 +1893,7 @@ main[data-screen="wallet"] { max-width: 440px; }
 }
 
 /* ══════════════════════════════════════════════════════════════════════════
-   Design layer W2 . Presentation only.
+   Design layer W2. Presentation only.
    Rules: dark only; no grey fills behind text or in fields; hairline borders;
    one accent (Kaspa teal) for focus, progress and the primary action.
    ══════════════════════════════════════════════════════════════════════════ */
@@ -2572,7 +2572,7 @@ main details.card, main details.card[open] { border-radius: 12px; }
   --w7-r-sm: 12px;
 }
 
-/* owner: no picture behind any wallet screen. One solid dark base, the same black as the
+/* No picture behind any wallet screen. One solid dark base, the same black as the
    covex.studio body, on every screen (home, unlock, connection request, sign, approve), popup and
    full page. Nothing is drawn behind the cards. */
 html, body { background: #000 !important; background-image: none !important; }
@@ -2946,7 +2946,7 @@ button.primary { min-height: 48px; border-radius: 10px; box-shadow: none; }
 button.primary:disabled { color: var(--accent-ink); background: var(--accent); border: 1px solid var(--accent); opacity: 0.45; }
 .password-field input[type="text"], .password-field input[type="password"], .input-action-field input[type="text"] { border-radius: 10px; }
 
-/* request mode. A site sent the person here to answer one request, so the wallet
+/* Request mode. A site sent the person here to answer one request, so the wallet
    home stays out of the way: the approve card (and the unlock step in front of it) is the
    screen, and the splash below only covers the moment between cards. Opening the wallet
    directly never sets .request-mode. */
@@ -3107,4 +3107,836 @@ main button.primary:disabled:hover { background: rgba(255, 255, 255, 0.05); bord
   main[data-screen="wallet"] .wallet-view[data-wallet-view="portfolio"] .activity-list {
     flex: 1; min-height: 240px; display: flex; flex-direction: column; justify-content: center;
   }
+}
+
+/* ── Wallet account choices, popup polish and appearance ── */
+
+/* Account choices on the log in screen and in Settings. */
+.account-choices {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin: 14px 0 0;
+}
+.account-choices button { min-height: 46px; padding: 10px 12px; white-space: normal; line-height: 1.25; }
+.account-choices button[hidden] { display: none; }
+@media (max-width: 380px) { .account-choices { grid-template-columns: 1fr; } }
+
+/* Account chooser inside every request card. */
+.acct-chooser {
+  margin: 14px 0 0; padding: 14px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.02);
+}
+.acct-chooser-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin: 0 0 10px; }
+.acct-chooser-label { color: var(--muted); font-size: 12.5px; font-weight: 600; letter-spacing: 0.02em; }
+.acct-chooser-current { color: var(--text); font-size: 13.5px; font-weight: 600; text-align: right; }
+.acct-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.acct-button {
+  min-height: 44px; padding: 9px 10px; border-radius: var(--radius-sm); white-space: normal; line-height: 1.25;
+  font-size: 13.5px; font-weight: 600; color: var(--text);
+  background: rgba(255, 255, 255, 0.04); border: 1px solid var(--line-strong);
+}
+.acct-button:hover:not(:disabled) { border-color: var(--accent-line); }
+.acct-button[aria-expanded="true"] { border-color: var(--accent); }
+@media (max-width: 420px) { .acct-actions { grid-template-columns: 1fr; } }
+.acct-list { display: grid; gap: 6px; margin: 10px 0 0; }
+.acct-list[hidden] { display: none; }
+.acct-list-head { margin: 2px 0 2px; color: var(--muted); font-size: 12.5px; }
+.acct-pick {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%;
+  min-height: 48px; padding: 9px 12px; text-align: left; border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line);
+}
+.acct-pick:hover:not(:disabled) { border-color: var(--accent-line); }
+.acct-pick-name { color: var(--text); font-size: 14px; font-weight: 600; }
+.acct-pick-meta { color: var(--muted); font: 500 12px/1.3 var(--font-mono); }
+.acct-note { margin: 10px 0 0; color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+.acct-note[hidden] { display: none; }
+
+/* Request cards: calmer frame, even spacing, actions pinned to the bottom of the sheet. */
+.approval-sheet { border-color: rgba(255, 255, 255, 0.10); border-radius: var(--wallet-sheet-radius, 24px); background: #0b0c11; }
+.dapp-request h2 { margin: 6px 0 14px; letter-spacing: -0.025em; }
+.approval-origin { align-items: center; }
+.approval-origin.no-badge { grid-template-columns: auto 1fr; }
+.dapp-request .req-detail { margin-top: 12px; }
+.dapp-request .req-actions { gap: 12px; padding-top: 16px; padding-bottom: 18px; }
+.dapp-request .req-actions button { min-height: 50px; border-radius: var(--radius-sm); font-size: 16px; }
+.approval-perms { gap: 10px; }
+
+/* Confirm dialogs: same frame as request cards, clear title spacing, even buttons. */
+.confirm-dialog {
+  width: min(calc(100vw - 32px), 420px); padding: 22px; border-radius: var(--wallet-sheet-radius, 22px);
+  background: #0b0c11; border: 1px solid rgba(255, 255, 255, 0.10); color: var(--text);
+  box-shadow: 0 24px 80px rgba(0, 0, 0, 0.55);
+}
+.confirm-dialog p { margin: 0 0 18px; font-size: 15.5px; line-height: 1.5; padding-right: 28px; }
+.confirm-dialog .confirm-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.confirm-dialog .confirm-actions button { min-height: 48px; border-radius: var(--radius-sm); font-size: 15.5px; font-weight: 600; margin: 0; }
+@media (max-width: 360px) { .confirm-dialog .confirm-actions { grid-template-columns: 1fr; } }
+
+/* Appearance settings. */
+.appearance-controls { display: grid; gap: 16px; margin-top: 12px; }
+.appearance-row { display: grid; gap: 8px; }
+.appearance-label { color: var(--muted); font-size: 13px; font-weight: 600; }
+.appearance-choices { display: flex; flex-wrap: wrap; gap: 8px; }
+.appearance-choice {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 6px 12px;
+  border-radius: var(--radius-sm); font-size: 13.5px; font-weight: 600; color: var(--text);
+  background: rgba(255, 255, 255, 0.03); border: 1px solid var(--line-strong);
+}
+.appearance-choice[aria-checked="true"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.appearance-swatch { display: inline-block; width: 18px; height: 18px; border-radius: 6px; border: 1px solid rgba(255, 255, 255, 0.22); }
+.appearance-reset { justify-self: start; min-height: 42px; }
+
+/* Custom appearance. Defaults keep the current look exactly. */
+html[data-wallet-custom="true"] {
+  --accent: var(--wallet-accent);
+  --kaspa-green: var(--wallet-accent);
+  --accent-ink: var(--wallet-accent-ink);
+}
+html[data-wallet-custom="true"], html[data-wallet-custom="true"] body {
+  background: var(--wallet-bg) !important; background-image: none !important;
+}
+html body { font-size: var(--wallet-text, 16px); }
+html body { font-family: var(--wallet-font, var(--font-sans)); }
+/* The account chooser scrolls with the card details, above the pinned Decline and Connect row. */
+.dapp-request .req-detail .acct-chooser { margin: 14px 0 6px; }
+.dapp-request .acct-chooser { background: rgba(255, 255, 255, 0.025); }
+.account-choices { grid-template-columns: 1fr; }
+@media (min-width: 520px) { .account-choices { grid-template-columns: 1fr 1fr; } }
+.appearance-background .appearance-swatch { border-color: rgba(255, 255, 255, 0.38); }
+
+/* ── Refined wallet background ──
+   A deep graphite base with a soft light falling from the top and a faint Kaspa tint,
+   settling into near black toward the bottom. Smooth gradients only: no lines, no nodes,
+   no dots, no pattern. The same background sits behind every wallet screen and popup. */
+:root {
+  --wallet-bg-base: #07090d;
+  --wallet-bg-light: radial-gradient(130% 62% at 50% -8%, rgba(73, 234, 203, 0.20) 0%, rgba(73, 234, 203, 0.09) 30%, rgba(73, 234, 203, 0.02) 55%, rgba(73, 234, 203, 0) 75%);
+  --wallet-bg-depth: radial-gradient(80% 50% at 50% -5%, rgba(190, 225, 235, 0.07) 0%, rgba(190, 225, 235, 0) 65%);
+  --wallet-bg-side: radial-gradient(120% 90% at 50% 40%, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.45) 100%);
+  --wallet-bg-floor: linear-gradient(180deg, #0f151b 0%, #0a0e13 42%, #06080b 100%);
+}
+html, body {
+  background-color: var(--wallet-bg-base) !important;
+  background-image: var(--wallet-bg-light), var(--wallet-bg-depth), var(--wallet-bg-side), var(--wallet-bg-floor) !important;
+  background-repeat: no-repeat !important;
+  background-attachment: fixed !important;
+  background-size: 100% 100% !important;
+}
+html[data-wallet-custom="true"], html[data-wallet-custom="true"] body {
+  background-color: var(--wallet-bg, var(--wallet-bg-base)) !important;
+  background-image: var(--wallet-bg-light), var(--wallet-bg-depth), var(--wallet-bg-side), linear-gradient(180deg, rgba(255, 255, 255, 0.03), rgba(0, 0, 0, 0.35)) !important;
+}
+/* Cards lift off the background with a hairline top light and a soft shadow. */
+.setup-panel, .focus-panel, .wallet-hero, .list-card, .session-card, .receive-card, .transaction-form, main details.card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.035) 0%, rgba(255, 255, 255, 0.012) 100%), rgba(10, 12, 17, 0.86) !important;
+  border-color: rgba(255, 255, 255, 0.09) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05), 0 24px 60px -36px rgba(0, 0, 0, 0.9);
+}
+/* Request cards: same finish on desktop; on phones the request is the page, so it shows the page background. */
+.dapp-request .approval-sheet {
+  background: linear-gradient(180deg, #11151c 0%, #0c0f14 55%, #0a0c11 100%);
+  border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 40px 100px -30px rgba(0, 0, 0, 0.95);
+}
+body.request-mode .dapp-request .req-actions {
+  background: linear-gradient(180deg, rgba(10, 12, 17, 0.0), rgba(8, 10, 14, 0.96) 30%) !important;
+}
+@media (max-width: 519px) {
+  .dapp-request .approval-sheet { background: transparent !important; box-shadow: none; }
+  body.request-mode .dapp-request .req-actions {
+    background: linear-gradient(180deg, rgba(7, 9, 13, 0) 0%, rgba(6, 8, 11, 0.94) 36%) !important;
+  }
+  .dapp-request .approval-sheet { padding-bottom: 0 !important; }
+}
+.confirm-dialog {
+  background: linear-gradient(180deg, #11151c 0%, #0b0e13 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 40px 100px -30px rgba(0, 0, 0, 0.95);
+}
+/* Keep the last card row clear of the pinned Decline and Connect bar. */
+.dapp-request .req-detail { padding-bottom: 12px; }
+/* Account buttons keep their label on balanced lines, stacked so neither label is squeezed. */
+.acct-actions { grid-template-columns: 1fr; }
+.acct-button { text-wrap: balance; }
+
+/* ── Background v2 ──
+   A pre-rendered smooth image: a clearly visible Kaspa-green light from above, deep graphite
+   below, darker toward the edges. An image is used instead of CSS gradients because the browser
+   dithers CSS gradients and that dither showed as a fine checker. The image has no dither,
+   no checker, no dots, no lines and no pattern. Same background on every screen and popup. */
+html, body {
+  background-color: #040508 !important;
+  background-image: url("icons/wallet-bg-v2.png") !important;
+  background-repeat: no-repeat !important;
+  background-position: center top !important;
+  background-size: cover !important;
+  background-attachment: fixed !important;
+}
+html[data-wallet-custom="true"], html[data-wallet-custom="true"] body {
+  background-image: url("icons/wallet-bg-v2.png") !important;
+}
+html[data-wallet-bg="ink"] body, html[data-wallet-bg="ink"] { background-image: url("icons/wallet-bg-v2-ink.png") !important; background-color: #05050a !important; }
+html[data-wallet-bg="slate"] body, html[data-wallet-bg="slate"] { background-image: url("icons/wallet-bg-v2-slate.png") !important; background-color: #06080b !important; }
+html[data-wallet-bg="forest"] body, html[data-wallet-bg="forest"] { background-image: url("icons/wallet-bg-v2-forest.png") !important; background-color: #030706 !important; }
+html[data-wallet-bg="navy"] body, html[data-wallet-bg="navy"] { background-image: url("icons/wallet-bg-v2-navy.png") !important; background-color: #03050b !important; }
+/* Cards sit on the background as solid graphite panels with a hairline edge and a soft shadow. */
+.setup-panel, .focus-panel, .wallet-hero, .list-card, .session-card, .receive-card, .transaction-form, main details.card {
+  background: #0c1015 !important;
+  border-color: rgba(255, 255, 255, 0.10) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 30px 70px -34px rgba(0, 0, 0, 0.95);
+}
+.dapp-request .approval-sheet {
+  background: #0c1015;
+  border-color: rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 40px 110px -30px rgba(0, 0, 0, 0.95);
+}
+.confirm-dialog { background: #0c1015; }
+body.request-mode .dapp-request .req-actions { background: #070a0e !important; }
+@media (max-width: 519px) {
+  .dapp-request .approval-sheet { background: transparent !important; box-shadow: none; }
+  body.request-mode .dapp-request .req-actions { background: #05070a !important; }
+}
+
+
+/* ══ Kasanova pass ══════════════════════════════════════
+   Buttons and controls rebuilt after the best looking Kaspa wallets:
+   Kasanova: round icon actions under a centred balance, a bright Kaspa-green primary,
+             outlined secondary actions, tabs marked by an accent bar.
+   KasWare:  short address bar with copy and a Copied toast, value in dollars.
+   Kaspium:  contacts as named chips on Send, Paste and Scan inside the address field.
+   One shape language: every action button is a pill, every field is a soft rounded box.
+   The background stays the smooth Kaspa-green light (background v2). */
+html:root {
+  --accent: var(--wallet-accent, #49eacb);
+  --kaspa-green: var(--wallet-accent, #49eacb);
+  --accent-ink: var(--wallet-accent-ink, #04120f);
+  --k-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --k-soft-2: color-mix(in srgb, var(--accent) 22%, transparent);
+  --k-line: color-mix(in srgb, var(--accent) 45%, transparent);
+  --k-glass: rgba(255, 255, 255, 0.055);
+  --k-glass-2: rgba(255, 255, 255, 0.09);
+  --k-edge: rgba(255, 255, 255, 0.10);
+  --k-edge-2: rgba(255, 255, 255, 0.18);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 22%, transparent);
+}
+
+/* ── Action buttons: pills ── */
+main button.primary, .dapp-request button.primary, .confirm-dialog button.primary, .tx-sheet .tx-action.is-primary,
+.dapp-request .req-actions .primary {
+  min-height: 52px !important; padding: 0 24px !important; border-radius: 999px !important;
+  background: var(--accent) !important; border: 1px solid transparent !important; color: var(--accent-ink) !important;
+  font-weight: 650 !important; font-size: 15.5px !important; letter-spacing: 0 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 28px -14px color-mix(in srgb, var(--accent) 80%, transparent) !important;
+  transition: filter 140ms ease, transform 90ms ease, box-shadow 140ms ease;
+}
+main button.primary:hover:not(:disabled), .dapp-request button.primary:hover:not(:disabled), .confirm-dialog button.primary:hover:not(:disabled) {
+  filter: brightness(1.08); background: var(--accent) !important;
+}
+main button.primary:active:not(:disabled), .dapp-request button.primary:active:not(:disabled), .confirm-dialog button.primary:active:not(:disabled),
+main .k-pill:active:not(:disabled) { transform: scale(0.98); }
+main button.primary:disabled, .dapp-request button.primary:disabled, .confirm-dialog button.primary:disabled {
+  background: rgba(255, 255, 255, 0.06) !important; color: rgba(255, 255, 255, 0.38) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important; box-shadow: none !important; filter: none; opacity: 1 !important;
+}
+
+/* Secondary: graphite glass pill with a hairline edge. */
+.preview-actions button:not(.primary), .receive-actions button:not(.primary), .account-choices button,
+.acct-actions .acct-button, .dapp-request .req-actions button:not(.primary), .confirm-dialog .confirm-actions button:not(.primary),
+.settings-row-actions button, #contact-form button[type=submit], .wide-ghost, .receive-link-button, .appearance-reset,
+.unlock-panel .account-choices button, .approval-unlock button:not(.primary), .empty-actions .chip-button {
+  min-height: 48px !important; padding: 0 20px !important; border-radius: 999px !important;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #eef2f1 !important;
+  font-weight: 600 !important; font-size: 14.5px !important; box-shadow: none !important;
+  transition: background 140ms ease, border-color 140ms ease, transform 90ms ease;
+}
+.preview-actions button:not(.primary):hover:not(:disabled), .receive-actions button:not(.primary):hover:not(:disabled), .account-choices button:hover:not(:disabled),
+.acct-actions .acct-button:hover:not(:disabled), .dapp-request .req-actions button:not(.primary):hover:not(:disabled), .confirm-dialog .confirm-actions button:not(.primary):hover:not(:disabled),
+.settings-row-actions button:hover:not(:disabled), #contact-form button[type=submit]:hover:not(:disabled), .wide-ghost:hover:not(:disabled), .receive-link-button:hover:not(:disabled),
+.appearance-reset:hover:not(:disabled), .empty-actions .chip-button:hover {
+  background: var(--k-glass-2) !important; border-color: var(--k-edge-2) !important;
+}
+.dapp-request .req-actions button:not(.primary), .confirm-dialog .confirm-actions button { min-height: 52px !important; }
+.empty-actions .chip-button.is-accent { color: var(--accent) !important; border-color: var(--k-line) !important; background: var(--k-soft) !important; }
+.settings-row-actions button { min-height: 38px !important; padding: 0 16px !important; font-size: 13.5px !important; }
+.settings-row-actions button.ghost { color: #f19a9a !important; }
+.account-choices button, .acct-actions .acct-button { color: var(--accent) !important; border-color: var(--k-line) !important; background: color-mix(in srgb, var(--accent) 7%, transparent) !important; }
+.account-choices button:hover:not(:disabled), .acct-actions .acct-button:hover:not(:disabled) { background: var(--k-soft) !important; border-color: var(--accent) !important; }
+
+/* ── Header: wallet pill with a round initial, a quiet Open Covex link, a round Log out ── */
+.wallet-toolbar-actions { gap: 8px !important; align-items: center; }
+.wallet-switch {
+  display: inline-flex !important; align-items: center; gap: 8px; min-height: 40px !important; height: 40px;
+  padding: 0 12px 0 4px !important; border-radius: 999px !important;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #f3f5f4 !important;
+  font-weight: 600 !important; font-size: 14px !important;
+}
+.wallet-switch::before {
+  content: attr(data-initial); display: inline-grid; place-items: center; flex: none;
+  width: 30px; height: 30px; border-radius: 50%;
+  background: var(--accent); color: var(--accent-ink); font: 700 13px/1 var(--font-sans);
+}
+@media (max-width: 480px) {
+  .wallet-switch { max-width: 168px !important; flex: 0 1 auto; }
+  .wallet-toolbar .open-covex { width: 40px; min-width: 40px; padding: 0 !important; border-radius: 50% !important; font-size: 0 !important; display: inline-grid !important; place-items: center;
+    background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #e8ecea !important; }
+  .wallet-toolbar .open-covex svg { display: block !important; width: 18px; height: 18px; }
+}
+.wallet-switch #wallet-switch-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wallet-switch svg { flex: none; width: 15px; height: 15px; opacity: 0.7; }
+.wallet-switch:hover:not(:disabled) { background: var(--k-glass-2) !important; border-color: var(--k-edge-2) !important; }
+.open-covex {
+  min-height: 40px !important; height: 40px; padding: 0 14px !important; border-radius: 999px !important;
+  border: 1px solid transparent !important; background: transparent !important; color: rgba(255, 255, 255, 0.72) !important; font-weight: 550; font-size: 13.5px !important;
+}
+.open-covex:hover { color: #fff !important; background: var(--k-glass) !important; }
+.wallet-toolbar .lock-button {
+  width: 40px; min-width: 40px; min-height: 40px !important; height: 40px; padding: 0 !important; border-radius: 50% !important;
+  display: inline-grid !important; place-items: center; background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #e8ecea !important;
+}
+.wallet-toolbar .lock-button .lock-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.wallet-toolbar .lock-button svg { width: 18px; height: 18px; }
+.wallet-toolbar .lock-button:hover:not(:disabled) { background: var(--k-glass-2) !important; border-color: var(--k-edge-2) !important; }
+
+/* ── Balance card: centred, like Kasanova ── */
+.wallet-hero { text-align: center; }
+.wallet-hero .balance-caption { text-align: center; letter-spacing: 0.02em; }
+.wallet-hero .balance { justify-content: center; }
+.balance-fiat { margin: 6px 0 0; color: rgba(255, 255, 255, 0.62); font: 550 15px/1.2 var(--font-sans); font-variant-numeric: tabular-nums; text-align: center; }
+.wallet-hero .balance-meta { justify-content: center; }
+.refresh-button {
+  min-height: 32px !important; padding: 0 12px !important; border-radius: 999px !important;
+  background: transparent !important; border: 1px solid transparent !important; color: rgba(255, 255, 255, 0.6) !important; font-size: 13px !important;
+}
+.refresh-button:hover:not(:disabled) { background: var(--k-glass) !important; color: #fff !important; }
+.wallet-hero .addr-row {
+  display: inline-grid !important; grid-template-columns: auto auto; max-width: 100%;
+  margin: 16px auto 0 !important; padding: 4px 4px 4px 14px !important; min-height: 44px;
+  background: rgba(255, 255, 255, 0.045) !important; border: 1px solid var(--k-edge) !important; border-radius: 999px !important;
+}
+.wallet-hero .addr { font-size: 12.5px; color: rgba(255, 255, 255, 0.78); }
+.wallet-hero .copy-button {
+  min-height: 34px !important; padding: 0 14px !important; border-radius: 999px !important;
+  background: var(--k-soft) !important; border: 0 !important; color: var(--accent) !important; font-weight: 650 !important; font-size: 13px !important;
+}
+.wallet-hero .copy-button:hover:not(:disabled) { background: var(--k-soft-2) !important; }
+
+/* Round icon actions: Send, Receive, Request. */
+.wallet-hero .quick-actions {
+  display: grid !important; grid-template-columns: repeat(3, minmax(0, 88px)); justify-content: center; gap: 18px !important;
+  margin: 20px 0 2px !important;
+}
+.wallet-hero .quick-action, .wallet-hero .quick-action[data-open-view="receive"], .wallet-hero .quick-action[data-open-view="send"] {
+  display: flex !important; flex-direction: column; align-items: center; gap: 8px;
+  min-height: 0 !important; height: auto; padding: 0 !important; margin: 0;
+  background: transparent !important; border: 0 !important; box-shadow: none !important;
+  color: rgba(255, 255, 255, 0.86) !important; font-size: 13px !important; font-weight: 600 !important;
+}
+.wallet-hero .quick-actions .quick-action .quick-icon {
+  display: grid; place-items: center; width: 56px !important; height: 56px !important; border-radius: 50%;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: var(--accent) !important;
+  transition: background 140ms ease, border-color 140ms ease, transform 90ms ease;
+}
+.wallet-hero .quick-icon svg { width: 22px; height: 22px; }
+.wallet-hero .quick-actions .quick-action.is-send .quick-icon {
+  background: var(--accent) !important; border-color: transparent !important; color: var(--accent-ink) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35), 0 10px 26px -12px color-mix(in srgb, var(--accent) 85%, transparent);
+}
+.wallet-hero .quick-actions .quick-action:hover .quick-icon { background: var(--k-glass-2) !important; border-color: var(--k-edge-2) !important; }
+.wallet-hero .quick-actions .quick-action.is-send:hover .quick-icon { background: var(--accent) !important; filter: brightness(1.08); }
+.wallet-hero .quick-action:active .quick-icon { transform: scale(0.95); }
+.wallet-hero .quick-action:focus-visible { outline: none; }
+.wallet-hero .quick-action:focus-visible .quick-icon { box-shadow: var(--ring); }
+.wallet-hero .quick-label { line-height: 1; }
+
+/* ── Tabs: an accent bar marks the open one (bottom bar on phones, top bar on desktop) ── */
+.wallet-tabs button { position: relative; transition: color 140ms ease; }
+.wallet-tabs button.is-active .tab-icon, .wallet-tabs button[aria-selected="true"] .tab-icon { background: transparent !important; }
+@media (max-width: 899px) {
+  main[data-screen="wallet"] .wallet-tabs { background: rgba(6, 8, 10, 0.94) !important; border-top: 1px solid rgba(255, 255, 255, 0.08) !important; }
+  .wallet-tabs button { color: rgba(255, 255, 255, 0.5) !important; background: transparent !important; }
+  .wallet-tabs button.is-active, .wallet-tabs button[aria-selected="true"] { color: var(--accent) !important; background: transparent !important; }
+  .wallet-tabs button.is-active::before, .wallet-tabs button[aria-selected="true"]::before {
+    content: "" !important; position: absolute; top: -6px; left: 50%; width: 28px; height: 3px; margin-left: -14px; border-radius: 0 0 3px 3px; background: var(--accent);
+  }
+}
+@media (min-width: 900px) {
+  main[data-screen="wallet"] .wallet-tabs {
+    display: flex !important; gap: 4px !important; padding: 0 !important; background: transparent !important; border: 0 !important;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08) !important; border-radius: 0 !important; backdrop-filter: none; -webkit-backdrop-filter: none;
+  }
+  .wallet-tabs button {
+    flex: none !important; min-height: 46px !important; padding: 0 16px !important; border-radius: 0 !important;
+    background: transparent !important; color: rgba(255, 255, 255, 0.55) !important; font-size: 14.5px !important;
+  }
+  .wallet-tabs button:hover:not(:disabled) { color: #fff !important; background: transparent !important; }
+  .wallet-tabs button.is-active, .wallet-tabs button[aria-selected="true"] { color: #fff !important; background: transparent !important; }
+  .wallet-tabs button.is-active .tab-icon, .wallet-tabs button[aria-selected="true"] .tab-icon { color: var(--accent); }
+  .wallet-tabs button.is-active::after, .wallet-tabs button[aria-selected="true"]::after {
+    content: "" !important; position: absolute; left: 12px; right: 12px; bottom: -1px; height: 2px; border-radius: 2px; background: var(--accent);
+  }
+}
+
+/* ── Fields ── */
+main input[type=text], main input[type=password], main input[type=number], main textarea, main select, .tx-sheet input {
+  min-height: 52px; border-radius: 14px !important; background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid var(--k-edge) !important; color: #f4f6f5;
+}
+main input[type=text]:focus, main input[type=password]:focus, main textarea:focus, main select:focus, .tx-sheet input:focus {
+  border-color: var(--k-line) !important; box-shadow: var(--ring) !important; background: rgba(255, 255, 255, 0.055) !important;
+}
+.input-action-field, .amount-field { position: relative; }
+.input-action-field input, .amount-field input { border-radius: 14px !important; }
+.field-chip, .input-action-field > button, .amount-field > button {
+  min-height: 32px !important; height: 32px; padding: 0 12px !important; border-radius: 999px !important;
+  background: var(--k-soft) !important; border: 0 !important; color: var(--accent) !important;
+  font-weight: 650 !important; font-size: 12.5px !important; letter-spacing: 0.01em; box-shadow: none !important;
+}
+.field-chip:hover:not(:disabled), .input-action-field > button:hover:not(:disabled), .amount-field > button:hover:not(:disabled) { background: var(--k-soft-2) !important; }
+#send-amount { font-size: 22px !important; font-weight: 650; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.send-fiat { margin: -4px 0 0; color: rgba(255, 255, 255, 0.6); font: 550 13.5px/1.2 var(--font-sans); font-variant-numeric: tabular-nums; }
+.send-review-fiat { display: block; margin-top: 2px; color: rgba(255, 255, 255, 0.62); font: 550 14px/1.2 var(--font-sans); }
+
+/* Contacts on Send: named chips with a round initial (Kaspium style). */
+.contact-chips { gap: 8px !important; }
+.contact-chip {
+  display: inline-flex !important; align-items: center; gap: 8px; min-height: 38px !important; padding: 0 14px 0 4px !important;
+  border-radius: 999px !important; background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important;
+  color: #eef2f1 !important; font-weight: 600 !important; font-size: 13.5px !important;
+}
+.contact-chip::before {
+  content: attr(data-initial); display: inline-grid; place-items: center; width: 28px; height: 28px; border-radius: 50%;
+  background: var(--k-soft-2); color: var(--accent); font: 700 12px/1 var(--font-sans);
+}
+.contact-chip:hover:not(:disabled) { background: var(--k-glass-2) !important; border-color: var(--k-line) !important; }
+
+/* Activity rows read as buttons that open details. */
+.list-card .activity-row { transition: background 120ms ease; cursor: pointer; }
+.list-card .activity-row:hover { background: rgba(255, 255, 255, 0.035) !important; }
+.activity-icon { border-radius: 50% !important; }
+
+/* ── Copied toast (KasWare) ── */
+.wallet-toast {
+  position: fixed; left: 50%; bottom: calc(96px + env(safe-area-inset-bottom)); z-index: 2147483000;
+  display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px 10px 12px; border-radius: 999px;
+  background: rgba(18, 22, 26, 0.96); border: 1px solid var(--k-edge-2); color: #f4f6f5;
+  font: 600 14px/1 var(--font-sans); box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.9);
+  transform: translate(-50%, 8px); opacity: 0; transition: opacity 180ms ease, transform 180ms ease; pointer-events: none;
+}
+.wallet-toast svg { color: var(--accent); }
+.wallet-toast.is-in { opacity: 1; transform: translate(-50%, 0); }
+.wallet-toast.is-out { opacity: 0; transform: translate(-50%, 8px); }
+@media (min-width: 900px) { .wallet-toast { bottom: 32px; } }
+
+/* ── Transaction details sheet ── */
+.tx-sheet {
+  width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); margin: auto; padding: 20px 20px 22px;
+  background: #0c1015; color: #f4f6f5; border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 26px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07), 0 40px 110px -30px rgba(0, 0, 0, 0.95);
+}
+.tx-sheet::backdrop { background: rgba(2, 4, 6, 0.66); backdrop-filter: blur(3px); }
+@media (max-width: 519px) {
+  .tx-sheet { width: 100vw; max-width: 100vw; margin: auto 0 0; border-radius: 26px 26px 0 0; padding-bottom: max(22px, env(safe-area-inset-bottom)); }
+}
+.tx-head { display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; }
+.tx-head h2 { margin: 0; font-size: 17px; font-weight: 650; }
+.tx-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--k-glass); border: 1px solid var(--k-edge); color: #e6ebe9; }
+.tx-icon.is-in { background: var(--k-soft); border-color: transparent; color: var(--accent); }
+.tx-close {
+  width: 38px; height: 38px; min-height: 38px !important; padding: 0 !important; border-radius: 50% !important; display: grid; place-items: center;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #e6ebe9 !important;
+}
+.tx-amount { margin: 18px 0 0; text-align: center; font: 700 34px/1.1 var(--font-sans); letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.tx-amount.is-in { color: var(--accent); }
+.tx-fiat { margin: 6px 0 0; text-align: center; color: rgba(255, 255, 255, 0.6); font-size: 14px; }
+.tx-list { margin: 18px 0 0; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 18px; overflow: hidden; }
+.tx-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 52px; padding: 8px 14px; }
+.tx-row + .tx-row { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+.tx-label { color: rgba(255, 255, 255, 0.58); font-size: 13.5px; flex: none; }
+.tx-value { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 14px; font-weight: 600; text-align: right; }
+.tx-value code { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 12.5px/1 var(--font-mono); color: rgba(255, 255, 255, 0.82); }
+.tx-value.is-ok { color: var(--accent); }
+.tx-value.is-pending { color: var(--kaspa-gold, #e8af34); }
+.tx-value.is-contact { color: var(--accent); }
+.tx-copy {
+  flex: none; width: 32px; height: 32px; min-height: 32px !important; padding: 0 !important; border-radius: 50% !important; display: grid; place-items: center;
+  background: var(--k-soft) !important; border: 0 !important; color: var(--accent) !important;
+}
+.tx-actions { display: grid; gap: 10px; margin-top: 16px; }
+.tx-action {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; padding: 0 18px; border-radius: 999px;
+  background: var(--k-glass); border: 1px solid var(--k-edge); color: #eef2f1; font: 600 14.5px/1 var(--font-sans); text-decoration: none; cursor: pointer;
+}
+.tx-action:hover { background: var(--k-glass-2); border-color: var(--k-edge-2); }
+.tx-save { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.tx-save[hidden] { display: none; }
+.tx-save input { min-height: 48px; padding: 0 16px; font-size: 15px; }
+.tx-save .tx-action.is-primary { min-height: 48px !important; padding: 0 20px !important; }
+
+.saved-wallet-actions button, .session-now .lock-button.is-prominent, #settings-lock {
+  min-height: 38px !important; padding: 0 16px !important; border-radius: 999px !important;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #eef2f1 !important;
+  font-weight: 600 !important; font-size: 13.5px !important; box-shadow: none !important;
+  display: inline-flex !important; align-items: center; gap: 8px;
+}
+.saved-wallet-actions button:hover:not(:disabled), #settings-lock:hover:not(:disabled) { background: var(--k-glass-2) !important; border-color: var(--k-edge-2) !important; }
+.saved-wallet-row { border-radius: 18px !important; }
+@media (min-width: 900px) {
+  .wallet-tabs button, .wallet-tabs button.is-active, .wallet-tabs button[aria-selected="true"] { border: 0 !important; box-shadow: none !important; outline-offset: -2px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-stage { align-items: start !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero { position: sticky; top: 24px; padding: 34px 30px 30px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { margin-top: 22px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { margin-top: 24px !important; }
+  main[data-screen="wallet"] .wallet-view[data-wallet-view="portfolio"] .activity-list { justify-content: flex-start !important; min-height: 0 !important; flex: none !important; }
+}
+.dapp-request .req-actions button:focus-visible, .confirm-dialog .confirm-actions button:focus-visible { outline: 2px solid rgba(255, 255, 255, 0.55) !important; outline-offset: 2px; box-shadow: none !important; }
+.dapp-request .req-actions button:not(.primary):focus:not(:focus-visible) { box-shadow: none !important; }
+
+/* Fields with buttons inside: one box, the input and its chips side by side (no overlap). */
+.input-action-field, .password-field, .amount-field, .receive-amount-row {
+  border-radius: 14px !important; background: rgba(255, 255, 255, 0.04) !important; border: 1px solid var(--k-edge) !important;
+}
+.input-action-field:focus-within, .password-field:focus-within, .amount-field:focus-within, .receive-amount-row:focus-within {
+  border-color: var(--k-line) !important; box-shadow: var(--ring) !important; background: rgba(255, 255, 255, 0.055) !important;
+}
+.input-action-field { display: flex !important; align-items: center; gap: 6px; padding-right: 8px; }
+.input-action-field input, .input-action-field input[type="text"] { flex: 1 1 auto; padding-right: 8px !important; }
+.input-action-field > button { position: static !important; transform: none !important; flex: none; min-width: 0 !important; }
+.input-action-field > button[hidden] { display: none !important; }
+.input-action-field input, .password-field input, .amount-field input, .receive-amount-row input {
+  border: 0 !important; background: transparent !important; box-shadow: none !important;
+}
+.tx-action[hidden] { display: none !important; }
+main :is(.input-action-field, .password-field, .amount-field, .receive-amount-row) input,
+main :is(.input-action-field, .password-field, .amount-field, .receive-amount-row) input:focus,
+main :is(.input-action-field, .password-field, .amount-field, .receive-amount-row) input:hover {
+  border: 0 !important; background: transparent !important; box-shadow: none !important; outline: none !important;
+}
+
+/* Segmented controls: one pill track, the chosen option a raised graphite pill. */
+.setup-tabs, .seg {
+  display: flex !important; gap: 4px !important; padding: 4px !important; border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.045) !important; border: 1px solid var(--k-edge) !important;
+}
+.seg { display: inline-flex !important; }
+.setup-tabs button, .seg button {
+  flex: 1; min-height: 40px !important; padding: 0 16px !important; border-radius: 999px !important; border: 0 !important;
+  background: transparent !important; color: rgba(255, 255, 255, 0.6) !important; font-weight: 600 !important; font-size: 14px !important; box-shadow: none !important;
+}
+.setup-tabs button::after { content: none !important; }
+.setup-tabs button.is-active, .setup-tabs button[aria-selected="true"], .seg button.is-active, .seg button[aria-pressed="true"] {
+  background: rgba(255, 255, 255, 0.12) !important; color: #fff !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px -6px rgba(0, 0, 0, 0.8) !important;
+}
+.setup-tabs button:focus-visible, .seg button:focus-visible { box-shadow: var(--ring) !important; }
+
+/* Small tool buttons (Show words, Copy, Clear all, Reveal words): pills. */
+main .chip-button {
+  min-height: 38px !important; padding: 0 16px !important; border-radius: 999px !important;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #eef2f1 !important; font-weight: 600 !important; font-size: 13.5px !important;
+}
+main .chip-button:hover:not(:disabled) { background: var(--k-glass-2) !important; border-color: var(--k-edge-2) !important; }
+main .chip-button.is-accent { background: var(--k-soft) !important; border-color: var(--k-line) !important; color: var(--accent) !important; }
+#combine-coins { min-height: 46px !important; border-radius: 999px !important; background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #eef2f1 !important; font-weight: 600 !important; }
+
+/* Appearance choices: pills, the chosen one outlined in the accent. */
+.appearance-choice {
+  min-height: 40px !important; padding: 0 14px !important; border-radius: 999px !important;
+  background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important; color: #e9edeb !important; font-weight: 600 !important; font-size: 13.5px !important;
+  display: inline-flex !important; align-items: center; gap: 8px;
+}
+.appearance-choice.is-swatch { padding-left: 6px !important; }
+.appearance-swatch { width: 26px !important; height: 26px !important; border-radius: 50% !important; }
+.appearance-choice[aria-checked="true"] { background: var(--k-soft) !important; border-color: var(--accent) !important; color: #fff !important; }
+.appearance-choice:hover:not(:disabled) { border-color: var(--k-edge-2) !important; }
+
+/* Saved wallets as account rows with a round initial (Log in screen and request cards). */
+.wallet-pick, .acct-pick {
+  display: grid !important; grid-template-columns: 36px minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 12px; row-gap: 3px; align-items: center;
+  width: 100%; min-height: 62px !important; padding: 10px 14px !important; text-align: left; border-radius: 18px !important;
+  background: rgba(255, 255, 255, 0.04) !important; border: 1px solid var(--k-edge) !important; color: #f1f4f3 !important;
+}
+.wallet-pick::before, .acct-pick::before {
+  content: attr(data-initial); grid-row: 1 / span 2; display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%;
+  background: var(--k-soft-2); color: var(--accent); font: 700 14px/1 var(--font-sans);
+}
+.acct-pick:not([data-initial])::before { content: "+"; background: var(--k-glass-2); color: #e9edeb; font-size: 18px; }
+.acct-pick.acct-pick-back::before { content: "\2190"; }
+.wallet-pick > span, .acct-pick > span { grid-column: 2; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wallet-pick > span:first-child, .acct-pick-name { font-weight: 600; font-size: 14.5px; }
+.wallet-pick-meta, .acct-pick-meta { color: rgba(255, 255, 255, 0.55) !important; font: 500 12px/1.2 var(--font-mono) !important; }
+.wallet-pick:hover:not(:disabled), .acct-pick:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07) !important; border-color: var(--k-line) !important; }
+.replace-wallet > summary { border-radius: 999px !important; color: #f19a9a !important; }
+.seg button, .setup-tabs button { white-space: nowrap; }
+main .phrase-cell input, main .phrase-cell input:focus, main .phrase-cell input:hover {
+  min-height: 0 !important; border: 0 !important; background: transparent !important; box-shadow: none !important; border-radius: 0 !important;
+}
+main .phrase-cell { border-radius: 12px !important; }
+/* The Log in screen is a heading over one card, not a card inside a card. */
+.focus-panel.unlock-panel { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 0 !important; }
+@media (min-width: 520px) { .focus-panel.unlock-panel { width: min(420px, 100%); margin-left: auto; margin-right: auto; } }
+.unlock-panel .account-choices { grid-template-columns: 1fr !important; }
+/* Header controls keep the 44px tap target. */
+.wallet-toolbar .wallet-switch, .wallet-toolbar .open-covex { min-height: var(--tap) !important; height: var(--tap) !important; }
+.wallet-toolbar .lock-button { width: var(--tap) !important; min-width: var(--tap) !important; height: var(--tap) !important; }
+@media (max-width: 480px) { .wallet-toolbar .open-covex { width: var(--tap) !important; min-width: var(--tap) !important; } }
+.wallet-switch::before { width: 32px; height: 32px; }
+.lock-button { min-height: var(--tap) !important; }
+
+
+/* ══ Finish pass ═══════════════════════════════════════
+   Phone and tablet: the bottom tab bar is pinned to the bottom of the window and the wallet
+   content scrolls in its own area above it. Content never slides under the bar, so no row is
+   cut off or covered, at any scroll position. */
+@media (max-width: 899px) {
+  html:has(main[data-screen="wallet"]):not(.k-doc-scroll),
+  body:has(main[data-screen="wallet"]):not(.k-doc-scroll) { height: 100%; overflow: hidden; }
+  main[data-screen="wallet"] { height: 100vh; height: 100dvh; min-height: 0 !important; overflow: hidden; }
+  main[data-screen="wallet"] > .wallet-shell { flex: 1 1 auto; min-height: 0; overflow: hidden; padding-bottom: 0 !important; }
+  main[data-screen="wallet"] .wallet-stage {
+    flex: 1 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch; padding-bottom: 20px;
+  }
+  main[data-screen="wallet"] .wallet-tabs {
+    position: static !important; flex: none; margin-top: 0 !important; margin-bottom: 0 !important;
+  }
+}
+
+/* The accent mark of the open tab sits inside the bar, never over the content above it. */
+@media (max-width: 899px) {
+  .wallet-tabs button.is-active::before, .wallet-tabs button[aria-selected="true"]::before { top: 0 !important; border-radius: 0 0 3px 3px; }
+}
+
+/* Phone home: tighter vertical rhythm so the first Activity rows are fully above the tab bar
+   on a 390 by 844 screen, and a clear gap between the scrolling content and the tab bar so a
+   row that continues below the fold is never sliced against the bar. */
+@media (max-width: 899px) {
+  main[data-screen="wallet"] .wallet-stage { padding-bottom: 14px; }
+  main[data-screen="wallet"] .wallet-tabs { border-top: 1px solid rgba(255, 255, 255, 0.06); }
+  /* A fixed gap between the scrolling content and the tab bar: a row that continues below the
+     fold is clipped above this gap, never against the bar or its accent mark. */
+  main[data-screen="wallet"] .wallet-stage { margin-bottom: 10px; }
+}
+@media (max-width: 899px) and (min-height: 780px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero { padding-top: 12px !important; padding-bottom: 10px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance { font-size: 40px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance-meta { margin-top: 6px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { margin-top: 10px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { margin-top: 12px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions .quick-icon { width: 48px !important; height: 48px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-workspace { margin-top: 10px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-stage { padding-bottom: 22px; }
+}
+
+/* Shorter phones (for example 390 by 667 or 740): compact the home balance card so the first
+   Activity row is fully visible above the tab bar before any scrolling. */
+@media (max-width: 899px) and (max-height: 779px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero { padding-top: 12px !important; padding-bottom: 12px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance { font-size: 36px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance-meta { margin-top: 4px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { margin-top: 8px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { margin-top: 8px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions .quick-icon { width: 44px !important; height: 44px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-workspace { margin-top: 8px; }
+  main[data-screen="wallet"] .wallet-shell > :first-child { padding-top: 6px !important; padding-bottom: 6px !important; }
+}
+
+/* Very short phones: the home balance card becomes one compact block so the Activity heading
+   and the first row start higher. */
+@media (max-width: 899px) and (max-height: 700px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance-meta { margin-top: 2px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { margin-top: 6px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { margin-top: 6px; }
+}
+
+@media (max-width: 899px) and (max-height: 779px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { min-height: 46px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance-meta { min-height: 0; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { gap: 4px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-action { gap: 4px; }
+  main[data-screen="wallet"] .wallet-workspace .wallet-view > * + * { margin-top: 10px; }
+}
+
+/* Finish pass, request window: the Decline and Approve bar used to be sticky over the
+   scrolling request, so on a phone or popup sized window it covered the account buttons and the
+   totals. The request now scrolls in its own area above the bar, and the bar keeps its own row. */
+.dapp-request { overflow: hidden !important; }
+.dapp-request .approval-sheet {
+  display: flex !important; flex-direction: column;
+  max-height: 100% !important; min-height: 0; overflow: hidden !important;
+}
+.dapp-request .approval-sheet > * { flex: none; }
+.dapp-request .approval-sheet > .req-detail {
+  flex: 0 1 auto; min-height: 0; overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding-bottom: 4px;
+}
+.dapp-request .req-actions { position: static !important; flex: none; }
+
+/* Finish pass, phone Receive: with an amount asked for, the Copy address and Share
+   buttons were sliced by the bottom tab bar. A slightly smaller QR code and tighter spacing keep
+   every Receive button fully above the tab bar. */
+@media (max-width: 899px) {
+  main[data-screen="wallet"] .receive-card { padding-top: 16px !important; padding-bottom: 14px !important; }
+  main[data-screen="wallet"] .receive-qr { width: min(150px, 46vw); padding: 10px; }
+  main[data-screen="wallet"] .receive-qr-note { margin-top: 10px; }
+  main[data-screen="wallet"] .receive-card .receive-address { margin-top: 8px; margin-bottom: 6px; padding-top: 10px; padding-bottom: 10px; }
+  main[data-screen="wallet"] .receive-actions { margin-top: 10px; }
+}
+@media (max-width: 899px) and (max-height: 779px) {
+  main[data-screen="wallet"] .receive-qr { width: min(150px, 46vw); }
+}
+
+/* Finish pass, shorter phones. On a 390 by 667 screen the first Activity row was
+   only a sliver above the tab bar, and on 667 and 740 the Receive amount help or the Copy address
+   and Share buttons were sliced at the fold. Compact spacing moves those fully above the bar. */
+@media (max-width: 899px) and (max-height: 700px) {
+  main[data-screen="wallet"] .wallet-toolbar { padding-top: 2px !important; padding-bottom: 2px !important; }
+  main[data-screen="wallet"] { --k-short: 1; }
+  main[data-screen="wallet"] .wallet-stage { margin-top: -8px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero { padding-top: 8px !important; padding-bottom: 8px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance { font-size: 32px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { margin-top: 4px; min-height: 42px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions { margin-top: 4px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions .quick-icon { width: 40px !important; height: 40px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-workspace { margin-top: 6px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .assets-panel .list-card { padding-top: 8px; padding-bottom: 8px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .activity-panel { margin-top: 6px !important; }
+  main[data-screen="wallet"] .receive-card { padding-top: 12px !important; }
+  main[data-screen="wallet"] .receive-qr { width: min(132px, 40vw); padding: 8px; }
+  main[data-screen="wallet"] .receive-qr-note { margin-top: 8px; }
+}
+@media (max-width: 899px) and (min-height: 701px) and (max-height: 779px) {
+  main[data-screen="wallet"] .receive-qr { width: min(124px, 38vw); padding: 8px; }
+  main[data-screen="wallet"] .receive-card { padding-top: 12px !important; }
+}
+@media (max-width: 899px) and (max-height: 700px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .balance-meta { margin-top: 0; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero #balance-fiat { margin-top: 2px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .addr-row { min-height: 40px; padding-top: 4px; padding-bottom: 4px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-action { gap: 2px; font-size: 12px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-hero .quick-actions .quick-icon { width: 38px !important; height: 38px !important; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .section-heading { min-height: 24px; margin-bottom: 6px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .assets-panel .asset-row { min-height: 0; padding-top: 6px; padding-bottom: 6px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .assets-panel .list-card { padding-top: 4px; padding-bottom: 4px; }
+}
+@media (max-width: 899px) and (min-height: 701px) and (max-height: 779px) {
+  main[data-screen="wallet"] .receive-qr { width: min(104px, 32vw); }
+  main[data-screen="wallet"] .receive-qr-note { margin-top: 6px; }
+}
+
+/* ══ Fold pass ═══════════════════════════════════════════════════════
+   Where more content continues past the top or bottom edge of a phone scroll area, a short fade
+   ends it softly instead of a hard cut. walletFold.js then settles the scroll so the edge falls
+   between elements, never in the middle of one. The fade sits in the padding at each edge. */
+@media (max-width: 899px) {
+  main[data-screen="wallet"] .wallet-stage { scroll-padding-bottom: 12px; scroll-padding-top: 12px; }
+  main[data-screen="wallet"] .wallet-stage.fold-more-below {
+    -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), rgba(0, 0, 0, 0) 100%);
+    mask-image: linear-gradient(to bottom, #000 calc(100% - 26px), rgba(0, 0, 0, 0) 100%);
+  }
+  main[data-screen="wallet"] .wallet-stage.fold-more-above {
+    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 18px, #000 100%);
+    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 18px, #000 100%);
+  }
+  main[data-screen="wallet"] .wallet-stage.fold-more-above.fold-more-below {
+    -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 18px, #000 calc(100% - 26px), rgba(0, 0, 0, 0) 100%);
+    mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 18px, #000 calc(100% - 26px), rgba(0, 0, 0, 0) 100%);
+  }
+}
+.dapp-request .approval-sheet > .req-detail.fold-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, #000 calc(100% - 24px), rgba(0, 0, 0, 0) 100%);
+}
+.dapp-request .approval-sheet > .req-detail.fold-more-above {
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 16px, #000 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 16px, #000 100%);
+}
+.dapp-request .approval-sheet > .req-detail.fold-more-above.fold-more-below {
+  -webkit-mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 16px, #000 calc(100% - 24px), rgba(0, 0, 0, 0) 100%);
+  mask-image: linear-gradient(to bottom, rgba(0, 0, 0, 0) 0, #000 16px, #000 calc(100% - 24px), rgba(0, 0, 0, 0) 100%);
+}
+
+/* Fold pass: an element that would sit sliced at a resting edge fades out until the next scroll. */
+@media (max-width: 899px) {
+  main[data-screen="wallet"] .wallet-stage [data-fold-tuck] { opacity: 0 !important; transition: opacity 0.14s ease; pointer-events: none; }
+}
+.dapp-request .req-detail [data-fold-tuck] { opacity: 0 !important; transition: opacity 0.14s ease; pointer-events: none; }
+
+/* ══ Wallet styles ═══════════════════════════════════════════
+   Six curated styles. Each sets its accent and its own pre-rendered smooth background:
+   a soft light from above over deep graphite, no lines, no nodes, no dots, no pattern. */
+html[data-wallet-style="tide"], html[data-wallet-style="tide"] body { background-image: url("icons/wallet-bg-tide.png") !important; background-color: #03050a !important; }
+html[data-wallet-style="gilded"], html[data-wallet-style="gilded"] body { background-image: url("icons/wallet-bg-gilded.png") !important; background-color: #080603 !important; }
+html[data-wallet-style="orchid"], html[data-wallet-style="orchid"] body { background-image: url("icons/wallet-bg-orchid.png") !important; background-color: #06040b !important; }
+html[data-wallet-style="evergreen"], html[data-wallet-style="evergreen"] body { background-image: url("icons/wallet-bg-v2-forest.png") !important; background-color: #030706 !important; }
+html[data-wallet-style="onyx"], html[data-wallet-style="onyx"] body { background-image: url("icons/wallet-bg-onyx.png") !important; background-color: #050506 !important; }
+html[data-wallet-style]:not([data-wallet-style="kaspa"]) {
+  --accent: var(--wallet-accent);
+  --kaspa-green: var(--wallet-accent);
+  --accent-ink: var(--wallet-accent-ink);
+}
+
+/* Style cards in Settings, Appearance. */
+.style-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 14px; }
+@media (max-width: 339px) { .style-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (min-width: 900px) { .style-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } }
+main .style-card {
+  display: flex !important; flex-direction: column; align-items: stretch; gap: 0; width: 100%; min-width: 0;
+  padding: 0 !important; margin: 0; text-align: left; cursor: pointer; overflow: hidden;
+  border-radius: 18px !important; border: 1px solid rgba(255, 255, 255, 0.10) !important;
+  background: rgba(255, 255, 255, 0.03) !important; color: #f1f4f3 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+  transition: border-color 140ms ease, box-shadow 140ms ease, transform 90ms ease;
+}
+main .style-card:hover { border-color: rgba(255, 255, 255, 0.22) !important; }
+main .style-card:active { transform: scale(0.985); }
+main .style-card[aria-checked="true"] {
+  border-color: var(--sc-accent) !important;
+  box-shadow: inset 0 0 0 1px var(--sc-accent), 0 14px 34px -20px var(--sc-accent);
+}
+main .style-card:focus-visible { outline: 2px solid var(--sc-accent); outline-offset: 2px; }
+.style-preview {
+  position: relative; display: block; height: 104px; margin: 8px 8px 0; border-radius: 12px; overflow: hidden;
+  background-color: #05070a; background-size: cover; background-position: center top; background-repeat: no-repeat;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+}
+.style-preview-card {
+  position: absolute; left: 12px; right: 12px; top: 14px; height: 46px; border-radius: 10px;
+  background: #0c1015; border: 1px solid rgba(255, 255, 255, 0.10); box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.9);
+}
+.style-preview-balance { position: absolute; left: 10px; top: 11px; width: 46%; height: 9px; border-radius: 5px; background: rgba(255, 255, 255, 0.82); }
+.style-preview-line { position: absolute; left: 10px; top: 27px; width: 30%; height: 6px; border-radius: 4px; background: var(--sc-accent); opacity: 0.85; }
+.style-preview-actions { position: absolute; left: 12px; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+.style-preview-primary { width: 44%; height: 18px; border-radius: 999px; background: var(--sc-accent); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35); }
+.style-preview-secondary { width: 32%; height: 18px; border-radius: 999px; background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(255, 255, 255, 0.18); }
+.style-meta { display: flex; align-items: center; gap: 9px; padding: 10px 10px 4px; min-width: 0; }
+main .style-card > .style-vibe { display: block; padding: 0 11px 12px; }
+.style-mark {
+  flex: none; display: grid; place-items: center; width: 32px; height: 32px; border-radius: 11px;
+  color: var(--sc-accent); background: color-mix(in srgb, var(--sc-accent) 13%, transparent);
+  border: 1px solid color-mix(in srgb, var(--sc-accent) 32%, transparent);
+}
+.style-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
+.style-name { font-size: 14.5px; font-weight: 650; line-height: 1.25; color: #f4f7f6; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.style-vibe { font-size: 12px; line-height: 1.35; color: rgba(255, 255, 255, 0.62); overflow-wrap: normal; word-break: normal; }
+.style-check {
+  flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
+  color: var(--sc-ink); background: var(--sc-accent); opacity: 0;
+}
+.style-card[aria-checked="true"] .style-check { opacity: 1; }
+@media (max-width: 374px) { .style-mark { display: none; } }
+
+/* ══ Phone width guard ═══════════════════════════════════
+   Nothing may make the page wider than the screen. Long addresses and codes wrap instead of
+   pushing the layout sideways, and the page itself never scrolls or shifts sideways. */
+html, body { max-width: 100%; overflow-x: hidden; overflow-x: clip; }
+body { position: relative; }
+main, .wallet-shell, .wallet-stage, .wallet-workspace, .wallet-view, .receive-card, .transaction-form, .session-card, .list-card {
+  max-width: 100%; min-width: 0;
+}
+.receive-address, .receive-address-toggle, code, .addr, .mono { overflow-wrap: anywhere; word-break: break-word; }
+img, svg, canvas { max-width: 100%; }
+.wallet-toolbar, .wallet-toolbar-actions { min-width: 0; max-width: 100%; }
+
+/* Narrow phones: keep the wallet name readable in the header pill. */
+@media (max-width: 359px) {
+  .wallet-toolbar .wallet-switch { padding-left: 8px !important; padding-right: 8px !important; gap: 6px !important; max-width: 150px !important; }
+  .wallet-toolbar .wallet-switch::before, .wallet-toolbar .wallet-switch .wallet-switch-avatar { display: none !important; }
+  .wallet-toolbar .brand-logo { max-width: 84px; }
 }

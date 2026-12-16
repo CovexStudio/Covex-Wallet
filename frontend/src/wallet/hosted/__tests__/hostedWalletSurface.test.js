@@ -157,7 +157,7 @@ describe('hosted wallet human checks', () => {
 
   it('shows the Covex mark in the header and on the create screen', () => {
     expect(html).toContain('class="brand-logo"');
-    expect(html).toContain('src="icons/wordmark.png?v=logo322"');
+    expect(html).toContain('src="icons/wordmark.png?v=xgreen1"');
     expect(html).toContain('class="hero-logo"');
     expect(html).toContain('id="fresh-heading"');
     expect(html).toContain('New wallet');

@@ -13,8 +13,16 @@ describe('W-03: the Official chip needs a browser-stamped origin', () => {
     expect(t.badge).toBe('Opened by link');
     expect(t.note).toMatch(/cannot confirm that this site sent it/);
   });
-  it('a listed origin from a MessageEvent is Official', () => {
-    expect(originTrust('https://covex.studio', 'message', true)).toMatchObject({ known: true, badge: 'Official' });
+  it('a listed origin from a MessageEvent is known and carries no badge (the Official tag was removed)', () => {
+    expect(originTrust('https://covex.studio', 'message', true)).toMatchObject({ known: true, badge: '' });
+  });
+  it('no wallet card text says Official', () => {
+    for (const via of ['message', 'link']) {
+      for (const listed of [true, false]) {
+        expect(originTrust('https://covex.studio', via, listed).badge).not.toBe('Official');
+      }
+    }
+    expect(CONNECT_JS).toMatch(/if \(trust\.badge\) \{/);
   });
   it('an unlisted origin is Not Covex either way', () => {
     expect(originTrust('https://evil.example', 'message', false)).toMatchObject({ known: false, badge: 'Not Covex' });

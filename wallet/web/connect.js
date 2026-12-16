@@ -114,7 +114,7 @@ export async function dismissHostedSendOperation(
  * @param {object} deps.keyring   - the page's createSessionKeyring instance
  * @param {() => void} deps.refresh - re-render the main wallet screens after a state change
  */
-export function startConnectSurface({ keyring, refresh }) {
+export function startConnectSurface({ keyring, refresh, accounts = null }) {
   // WHO ARE WE ANSWERING? The window that sent the last accepted message - NOT window.opener.
   //
   // This gated on window.opener at first, and that broke exactly when it mattered most. An
@@ -772,10 +772,16 @@ export function startConnectSurface({ keyring, refresh }) {
       linkNote.textContent = trust.note;
       originCopy.append(linkNote);
     }
-    const siteBadge = document.createElement('span');
-    siteBadge.className = 'approval-site-badge';
-    siteBadge.textContent = trust.badge;
-    who.append(mark, originCopy, siteBadge);
+    who.append(mark, originCopy);
+    // No Official tag. Only a warning badge (Opened by link, Not Covex) is shown.
+    if (trust.badge) {
+      const siteBadge = document.createElement('span');
+      siteBadge.className = 'approval-site-badge';
+      siteBadge.textContent = trust.badge;
+      who.append(siteBadge);
+    } else {
+      who.classList.add('no-badge');
+    }
     const risk = approvalRisk(item);
     const riskBox = document.createElement('div');
     riskBox.className = `approval-risk risk-${risk.tone}`;
@@ -904,6 +910,9 @@ export function startConnectSurface({ keyring, refresh }) {
             });
           };
         }
+        if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
+          try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
+        }
         openApprovalDialog(sheet, decline);
         if (!state.hasVault) {
           requestAnimationFrame(() => approve.focus({ preventScroll: true }));
@@ -934,6 +943,9 @@ export function startConnectSurface({ keyring, refresh }) {
             approve.textContent = 'Recovering signed payment...';
             settleRecoveredSend(item, previous);
           }
+          if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
+            try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
+          }
           openApprovalDialog(sheet, decline);
           return;
         }
@@ -947,20 +959,32 @@ export function startConnectSurface({ keyring, refresh }) {
         }
         appendConnectPermissions(detailBox, state.address);
         approve.onclick = () => run(approve, () => router.settleApproval(item.id, true));
+        if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
+          try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
+        }
         openApprovalDialog(sheet, decline);
         return;
       }
       if (item.kind === 'send') {
         renderSend(item, detailBox, approve, state);
+        if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
+          try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
+        }
         openApprovalDialog(sheet, decline);
         return;
       }
       if (item.kind === 'signMessage') {
         renderSignMessage(item, detailBox, approve);
+        if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
+          try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
+        }
         openApprovalDialog(sheet, decline);
         return;
       }
       renderSign(item, detailBox, approve, state);
+      if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
+        try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
+      }
       openApprovalDialog(sheet, decline);
   }
 
@@ -1326,7 +1350,7 @@ export function startConnectSurface({ keyring, refresh }) {
     // always already resolved by the time Approve is pressed.
     //
     // The result is NOT trusted to stay fresh forever and the promise is NOT allowed to become
-    // an unhandled rejection: both arms of.then park the outcome as a value, and the click
+    // an unhandled rejection: both arms of .then park the outcome as a value, and the click
     // re-reads if the prefetch failed or if the card has sat long enough for the set to move.
     // Keyed by request id so the re-renders this card gets for free (renderPending re-runs on
     // every wallet state change) reuse the read already in flight instead of starting another.
@@ -1374,7 +1398,7 @@ export function startConnectSurface({ keyring, refresh }) {
       preparing.remove();
       appendSendPreview(box, preview);
       if (preview.note) {
-        // a payment note is written on chain with this payment. Show it in full,
+        // A payment note is written on chain with this payment. Show it in full,
         // it is what the payment is for (for example the address a Covex tier is credited to).
         const noteLabel = document.createElement('p');
         noteLabel.className = 'muted';
@@ -1902,6 +1926,7 @@ export function startConnectSurface({ keyring, refresh }) {
      *  (create, unlock, lock), because whether a request can be answered depends on wallet
      *  state that changes independently of the request queue. */
     refreshRequests: renderPending,
+    pendingList: () => router.pendingList(),
     cancelPendingForWalletChange: () => router.cancelAll(
       'The wallet changed while this request was waiting. Connect again and request the action again.',
     ),

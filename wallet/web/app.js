@@ -21,6 +21,10 @@
 import { createSessionKeyring, VAULT_STORE_KEY, UNLOCK_SESSION_KEY } from '../../frontend/src/wallet/ext/sessionKeyring.js';
 import { createVaultRoster, MAX_WALLETS, ROSTER_STORE_KEY } from '../../frontend/src/wallet/ext/vaultRoster.js';
 import { startConnectSurface } from './connect.js';
+import { createAccountActions } from './walletAccountsUi.js';
+import { mountAppearance } from './walletAppearance.js';
+import { mountWalletExtras } from './walletExtras.js';
+import { mountWalletFold } from './walletFold.js';
 import { markRequestModeEarly } from './requestMode.js';
 import {
   fetchAddressBalanceSompi,
@@ -82,6 +86,7 @@ const app = document.getElementById('app');
 const errorEl = document.getElementById('error');
 const $ = (id) => document.getElementById(id);
 let dapp = null;
+let accountActions = null;
 const showError = (e) => {
   errorEl.textContent = String(e?.message || e);
   errorEl.hidden = false;
@@ -290,6 +295,7 @@ async function renderRoster(state) {
         const button = document.createElement('button');
         button.type = 'button';
         button.className = 'ghost wallet-pick';
+        button.dataset.initial = (String(row.label || 'W').trim().charAt(0) || 'W').toUpperCase();
         const name = document.createElement('span');
         name.textContent = `Switch to ${row.label}`;
         const meta = document.createElement('span');
@@ -312,6 +318,10 @@ async function renderRoster(state) {
   if (resumeRow) resumeRow.hidden = !(app.dataset.screen === 'fresh' && list.length > 0);
   if (addLocked) addLocked.hidden = atCap;
   if (addTools) addTools.hidden = atCap || !state?.hasVault;
+  for (const id of ['create-wallet', 'create-wallet-locked']) {
+    const b = $(id);
+    if (b) b.hidden = atCap || (id === 'create-wallet' && !state?.hasVault);
+  }
   if (freshLede) freshLede.textContent = list.length ? FRESH_LEDE_EXTRA : FRESH_LEDE_FIRST;
 }
 
@@ -362,7 +372,7 @@ async function switchWallet(id) {
   } catch (error) { showError(error); }
 }
 
-async function beginAddWallet() {
+async function beginAddWallet(tab = 'create') {
   clearError();
   try {
     const state = await kr.getState();
@@ -372,7 +382,7 @@ async function beginAddWallet() {
       await kr.lock();
       await roster.parkActiveForAdd();
     }
-    activateSetupTab('create');
+    activateSetupTab(tab === 'restore' ? 'restore' : 'create');
     await refresh({ focusScreen: 'fresh' });
   } catch (error) { showError(error); }
 }
@@ -878,8 +888,10 @@ $('lock-confirm-yes').onclick = async () => {
 };
 $('settings-lock').onclick = () => { $('lock-now').click(); };
 $('lock-confirm-no').onclick = () => { $('lock-confirm').close(); };
-$('add-wallet').onclick = () => { void beginAddWallet(); };
-$('add-wallet-locked').onclick = () => { void beginAddWallet(); };
+$('add-wallet').onclick = () => { void beginAddWallet('restore'); };
+$('add-wallet-locked').onclick = () => { void beginAddWallet('restore'); };
+if ($('create-wallet')) $('create-wallet').onclick = () => { void beginAddWallet('create'); };
+if ($('create-wallet-locked')) $('create-wallet-locked').onclick = () => { void beginAddWallet('create'); };
 $('resume-saved').onclick = () => { void resumeSavedWallets(); };
 $('remove-wallet-yes').onclick = () => { void confirmRemoveWallet(); };
 $('remove-wallet-no').onclick = () => {
@@ -967,7 +979,7 @@ $('replace-import-hex-form').onsubmit = async (ev) => {
     submit.disabled = false;
   }
 };
-// receive shows the address on one line (middle truncated, tap for the full value) and
+// gb3wallet: receive shows the address on one line (middle truncated, tap for the full value) and
 // can ask for an amount. The QR and the payment link are built here in the browser as a plain
 // kaspa: URI, so any Kaspa wallet can pay it. Nothing leaves the page.
 function receiveFull() { return $('receive-address-full').dataset.full || $('address').dataset.full || ''; }
@@ -1073,6 +1085,12 @@ function activateWalletView(name, { focus = false, scroll = false } = {}) {
   const view = document.querySelector(`[data-wallet-view="${name}"]`);
   const tab = document.querySelector(`[data-wallet-tab="${name}"]`);
   if (!view || !tab) return;
+  // On phone the wallet content scrolls inside .wallet-stage. A new section starts at its top,
+  // so a scroll left over from the previous section never hides the top of the new one.
+  if (app.dataset.activeWalletView !== name) {
+    const stage = document.querySelector('.wallet-stage');
+    if (stage) stage.scrollTop = 0;
+  }
   app.dataset.activeWalletView = name;
   document.querySelectorAll('.wallet-view[data-wallet-view]').forEach((panel) => {
     panel.hidden = panel !== view;
@@ -1385,7 +1403,7 @@ function finishedTx(box, label, txid) {
   void trackTxStatus(txid, status);
 }
 
-// after a send, read the public Kaspa API until the transaction is accepted, then show
+// gb3wallet: after a send, read the public Kaspa API until the transaction is accepted, then show
 // how many blue blocks sit on top of it. Read only; stops after about two minutes or ten blocks.
 async function trackTxStatus(txid, el) {
   const base = publicApiBaseFor('mainnet');
@@ -1546,6 +1564,8 @@ function paintHistory(rows, address) {
     row.href = `https://explorer.kaspa.org/txs/${item.txid}`;
     row.target = '_blank';
     row.rel = 'noreferrer';
+    // walletExtras opens these in an in-app details sheet; a new-tab click still opens the explorer.
+    Object.assign(row.dataset, { txid: item.txid, net: item.netSompi, dir: item.direction, time: String(item.timeMs || 0), cp: item.counterparty || '', accepted: item.accepted ? '1' : '0', covenant: item.covenant ? '1' : '0' });
     const icon = document.createElement('span');
     icon.className = 'activity-icon';
     icon.setAttribute('aria-hidden', 'true');
@@ -1568,15 +1588,11 @@ function paintHistory(rows, address) {
     amount.className = `activity-amount${net > 0n ? ' is-in' : ''}`;
     amount.textContent = formatKas(net, { sign: true });
     side.append(amount);
-    if (!item.accepted) {
-      const state = document.createElement('small');
-      state.textContent = 'Pending';
-      side.append(state);
-    }
+    // The pending state is said once, under the title. No second Pending here.
     const chevron = document.createElement('span');
     chevron.className = 'activity-chevron';
     chevron.setAttribute('aria-hidden', 'true');
-    row.setAttribute('aria-label', `${historyTitle(item)}, ${formatKas(net, { sign: true })}, ${detail.textContent}. Opens the explorer.`);
+    row.setAttribute('aria-label', `${historyTitle(item)}, ${formatKas(net, { sign: true })}, ${detail.textContent}. Opens the details.`);
     row.append(icon, copy, side, chevron);
     list.append(row);
   }
@@ -1605,6 +1621,7 @@ function paintSendContacts() {
     chip.type = 'button';
     chip.className = 'contact-chip';
     chip.textContent = entry.name;
+    chip.dataset.initial = (entry.name.trim().charAt(0) || 'K').toUpperCase();
     chip.title = entry.address;
     chip.onclick = () => {
       $('send-to').value = entry.address;
@@ -1801,7 +1818,31 @@ markRequestModeEarly(window);
 // Turned on only when this page was OPENED BY another window: a user who simply visits their
 // wallet gets the wallet, unchanged. When Covex opens it, the same page also answers provider
 // calls and shows the approval card. See connect.js for the protocol and the boundary.
-dapp = startConnectSurface({ keyring: kr, refresh });
+accountActions = createAccountActions({
+  roster,
+  keyring: kr,
+  maxWallets: MAX_WALLETS,
+  snapshotCurrentWallet,
+  activateSetupTab: (tab) => activateSetupTab(tab),
+  refresh: (opts) => refresh(opts),
+  pendingList: () => (dapp && dapp.pendingList ? dapp.pendingList() : []),
+  cancelPending: () => dapp?.cancelPendingForWalletChange(),
+  showError,
+  clearError,
+});
+dapp = startConnectSurface({ keyring: kr, refresh, accounts: accountActions });
+try { mountAppearance(document); } catch { /* appearance is optional */ }
+try {
+  mountWalletExtras({
+    apiBase: publicApiBaseFor('mainnet'),
+    readAddressBook,
+    saveAddressBook: (list) => { writeAddressBook(list); renderAddressBook(); paintSendContacts(); },
+    openView: (view) => activateWalletView(view, { scroll: true }),
+    syncSendContact,
+    showError,
+    clearError,
+  });
+} catch { /* the extras are optional */ }
 
 // `storage` fires only in the other same-origin tabs. If one wallet tab deliberately replaces
 // or removes the encrypted vault, every other unlocked tab must drop its old in-memory seed
@@ -1879,3 +1920,6 @@ document.getElementById('wallet-switch')?.addEventListener('click', () => {
   activateWalletView('tools');
   setTimeout(() => document.getElementById('saved-wallets-heading')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 30);
 });
+
+// Fold pass: after scrolling stops on phone, no edge of the scroll area falls in the middle of an element.
+mountWalletFold();

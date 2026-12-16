@@ -4,11 +4,12 @@
 /** How the card names where a request came from.
  *  listed: the origin is on the wallet's exact allowlist.
  *  via: 'message' when the browser stamped the origin on a MessageEvent, 'link' when the
- *  request came in the wallet's own address. Only a stamped, listed origin is Official. */
+ *  request came in the wallet's own address. Only a stamped, listed origin is the known Covex site. It carries no badge (the Official tag was removed).
+ *  A listed origin that came in a link keeps Opened by link, and an unlisted origin keeps Not Covex. */
 export function originTrust(origin, via, listed) {
   const viaLink = via === 'link';
   if (listed && !viaLink) {
-    return { known: true, listed: true, viaLink: false, className: 'is-known', badge: 'Official', note: '' };
+    return { known: true, listed: true, viaLink: false, className: 'is-known', badge: '', note: '' };
   }
   if (listed && viaLink) {
     return {

@@ -18,7 +18,7 @@
 <main id="app" data-screen="loading">
   <header class="top">
     <span class="brand" aria-label="Covex Wallet">
-      <img class="brand-logo" src="icons/wordmark.png?v=logo322" width="200" height="52" alt="Covex">
+      <img class="brand-logo" src="icons/wordmark.png?v=xgreen1" width="200" height="52" alt="Covex">
       <span class="brand-product">Wallet</span>
     </span>
   </header>
@@ -31,7 +31,7 @@
   <p id="error" class="error global-error" role="alert" aria-live="assertive" tabindex="-1" hidden></p>
   <!-- Shown only while a site has sent the person here for one request (requestMode.js). -->
   <section id="request-splash" class="request-splash" role="status" aria-live="polite">
-    <img class="request-splash-logo" src="icons/wordmark.png?v=logo322" width="200" height="52" alt="Covex">
+    <img class="request-splash-logo" src="icons/wordmark.png?v=xgreen1" width="200" height="52" alt="Covex">
     <p id="request-splash-title" class="request-splash-title">Connecting</p>
     <p id="request-splash-text" class="request-splash-text">Waiting for Covex.</p>
     <button type="button" id="request-splash-close" class="request-splash-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -48,7 +48,7 @@
   <section data-when="fresh" class="onboarding-shell setup" aria-labelledby="fresh-heading">
     <div class="setup-aside">
       <div class="hero-brand page-logo">
-        <img class="hero-logo" src="icons/wordmark.png?v=logo322" width="235" height="72" alt="Covex">
+        <img class="hero-logo" src="icons/wordmark.png?v=xgreen1" width="235" height="72" alt="Covex">
       </div>
       <div class="onboarding-copy">
         <p id="resume-saved-row" class="back-row" hidden>
@@ -194,7 +194,7 @@
   <section data-when="locked" class="focus-shell" aria-labelledby="locked-heading">
     <div class="focus-panel unlock-panel">
       <div class="hero-brand">
-        <img class="hero-logo" src="icons/wordmark.png?v=logo322" width="235" height="72" alt="Covex">
+        <img class="hero-logo" src="icons/wordmark.png?v=xgreen1" width="235" height="72" alt="Covex">
       </div>
       <div class="lock-mark" aria-hidden="true" hidden></div>
       <h1 id="locked-heading" tabindex="-1">Log in</h1>
@@ -206,9 +206,10 @@
         <button type="submit" class="primary" id="unlock-submit">Log in</button>
       </form>
       <div id="wallet-roster" class="wallet-roster" hidden></div>
-      <p class="add-wallet-row">
-        <button type="button" id="add-wallet-locked" class="ghost">Add another wallet</button>
-      </p>
+      <div class="add-wallet-row account-choices" aria-label="Other wallets">
+        <button type="button" id="create-wallet-locked" class="ghost">Create a new wallet</button>
+        <button type="button" id="add-wallet-locked" class="ghost">Log in to another existing wallet</button>
+      </div>
       <details id="replace-wallet" class="replace-wallet">
       <summary>Erase this wallet</summary>
       <p class="warn">Removes this wallet from this browser. You need the written recovery phrase to use it again.</p>
@@ -264,11 +265,11 @@
     <h1 id="wallet-heading" class="sr-only" tabindex="-1">Your wallet</h1>
     <div class="wallet-toolbar">
       <span class="brand wallet-brand" aria-label="Covex Wallet">
-        <img class="brand-logo" src="icons/wordmark.png?v=logo322" width="200" height="52" alt="Covex">
+        <img class="brand-logo" src="icons/wordmark.png?v=xgreen1" width="200" height="52" alt="Covex">
       </span>
       <div class="wallet-toolbar-actions">
       <button id="wallet-switch" type="button" class="wallet-switch" title="Switch wallet" aria-label="Switch wallet"><span id="wallet-switch-name">Wallet</span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
-      <a id="open-covex" class="open-covex" href="https://covex.studio">Open Covex<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></a>
+      <a id="open-covex" class="open-covex" href="https://covex.studio" aria-label="Open Covex" title="Open Covex">Open Covex<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7"/><path d="M8 7h9v9"/></svg></a>
       <button id="lock-now" class="lock-button" title="Log out. The wallet stays saved on this device." aria-label="Log out">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>
         <span class="lock-label">Log out</span>
@@ -279,6 +280,7 @@
     <div class="wallet-hero">
       <p class="balance-caption">Total balance</p>
       <div id="balance" class="balance">…</div>
+      <p id="balance-fiat" class="balance-fiat" hidden></p>
       <div class="balance-meta">
         <p id="balance-live" class="balance-live" hidden><span>Updated</span></p>
         <button id="quick-refresh" type="button" class="refresh-button" title="Refresh balance and history" aria-label="Refresh balance and history">
@@ -291,17 +293,23 @@
         <button id="copy-addr" type="button" class="copy-button" aria-label="Copy receive address">Copy</button>
       </div>
       <div class="quick-actions" aria-label="Wallet actions">
+        <button id="quick-send" type="button" class="quick-action is-send" data-open-view="send">
+          <span class="quick-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m5 12 7-7 7 7"/></svg>
+          </span>
+          <span class="quick-label">Send</span>
+        </button>
         <button id="quick-receive" type="button" class="quick-action" data-open-view="receive">
           <span class="quick-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12"/><path d="m7 12 5 5 5-5"/><path d="M5 20h14"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="m19 12-7 7-7-7"/></svg>
           </span>
-          <span>Receive</span>
+          <span class="quick-label">Receive</span>
         </button>
-        <button id="quick-send" type="button" class="quick-action" data-open-view="send">
+        <button id="quick-request" type="button" class="quick-action" title="Ask for an amount with a QR code and a payment link">
           <span class="quick-icon" aria-hidden="true">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20V8"/><path d="m7 12 5-5 5 5"/><path d="M5 4h14"/></svg>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><path d="M14 14h3v3h-3z"/><path d="M21 14v7h-7"/></svg>
           </span>
-          <span>Send</span>
+          <span class="quick-label">Request</span>
         </button>
       </div>
       <p id="wallet-action-status" class="sr-only" role="status" aria-live="polite"></p>
@@ -358,13 +366,14 @@
         <form id="send-form" class="transaction-form">
           <div class="available-line"><span>Available</span><strong id="send-available">Loading...</strong></div>
           <label>To
-            <span class="input-action-field"><input type="text" id="send-to" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="kaspa:q…"><button id="paste-send-address" type="button">Paste</button></span>
+            <span class="input-action-field"><input type="text" id="send-to" required autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="kaspa:q…"><button id="scan-send-address" type="button" class="field-chip" hidden aria-label="Scan a QR code">Scan</button><button id="paste-send-address" type="button" class="field-chip">Paste</button></span>
           </label>
           <p id="send-to-contact" class="field-help send-contact-match" hidden></p>
           <div id="send-contacts" class="contact-chips" role="group" aria-label="Contacts" hidden></div>
           <label>Amount
-            <span class="amount-field"><input type="text" id="send-amount" required inputmode="decimal" placeholder="0"><button id="send-max" type="button">Max</button><b>KAS</b></span>
+            <span class="amount-field"><input type="text" id="send-amount" required inputmode="decimal" placeholder="0"><button id="send-max" type="button" class="field-chip">Max</button><b>KAS</b></span>
           </label>
+          <p id="send-fiat" class="send-fiat" aria-live="polite" hidden></p>
           <p class="field-help">The network fee is priced from the size of the transaction and shown before you sign.</p>
           <button type="submit" class="primary send-submit">Review</button>
         </form>
@@ -384,7 +393,10 @@
         <section class="session-card" aria-labelledby="saved-wallets-heading">
           <h2 id="saved-wallets-heading">Wallets</h2>
           <div id="saved-wallets" class="saved-wallets"></div>
-          <button type="button" id="add-wallet" class="ghost">Add another wallet</button>
+          <div class="account-choices">
+            <button type="button" id="create-wallet" class="ghost">Create a new wallet</button>
+            <button type="button" id="add-wallet" class="ghost">Log in to another existing wallet</button>
+          </div>
         </section>
         <section class="session-card" aria-labelledby="sites-heading">
           <h2 id="sites-heading">Connected apps</h2>
@@ -430,6 +442,11 @@
           </dl>
           <p class="field-help">Many small coins make sends larger and fees higher. Combining sends your whole balance back to this address in one coin. You review it before signing.</p>
           <button type="button" id="combine-coins">Review combine</button>
+        </section>
+        <section class="session-card appearance-card" aria-labelledby="appearance-heading">
+          <h2 id="appearance-heading">Appearance</h2>
+          <p class="field-help">Make this wallet look the way you like. Every background stays dark, with the same soft light.</p>
+          <div id="appearance-controls" class="appearance-controls"></div>
         </section>
         <section class="session-card" aria-labelledby="about-heading">
           <h2 id="about-heading">About this wallet</h2>
