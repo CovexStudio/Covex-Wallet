@@ -48,7 +48,9 @@ describe('the guard itself', () => {
   });
   it('still signs ordinary messages', () => {
     expect(messageDigest('vote:1', { hash: 'sha256', scheme: 'ecdsa' })).toHaveLength(32);
-    expect(messageDigest('TransactionSigningHash test', { hash: 'sha256' })).toHaveLength(32);
+    // 2026-12-17: the Schnorr domain name TransactionSigningHash is refused too.
+    expect(() => messageDigest('TransactionSigningHash test', { hash: 'sha256' })).toThrow(REFUSAL);
+    expect(messageDigest('TransactionSigning test', { hash: 'sha256' })).toHaveLength(32);
   });
 });
 

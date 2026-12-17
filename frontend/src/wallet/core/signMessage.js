@@ -132,21 +132,78 @@ const startsWithTxTag = (b) => b.length >= 32 && ECDSA_TX_TAG.every((x, i) => b[
 // reads like a transaction signature hash to a person, and no honest site asks to sign it.
 export const TX_TAG_TEXT = 'TransactionSigningHashECDSA';
 export const TX_TAG_REFUSAL = 'This message starts like a transaction signature hash, so it is not signed as a message.';
-const startsWithTxTagText = (b) => b.length >= TX_TAG_TEXT.length
-  && [...TX_TAG_TEXT].every((c, i) => b[i] === c.charCodeAt(0));
+// 2026-12-17 guard hardening: the Kaspa transaction signature hash domains, by name. The Schnorr
+// sighash is blake2b keyed with "TransactionSigningHash"; the ECDSA sighash puts
+// sha256("TransactionSigningHashECDSA") in front. A message that starts with either name, after
+// leading whitespace, control and zero-width characters are trimmed, in any letter case, or as
+// the hex text of those bytes, is refused.
+export const TX_DOMAIN_TEXTS = Object.freeze(['TransactionSigningHash', 'TransactionSigningHashECDSA']);
+const TX_DOMAIN_LOWER = TX_DOMAIN_TEXTS.map((t) => t.toLowerCase());
+const isLeadIgnorable = (c) => c <= 0x20 || c === 0x7f || (c >= 0x80 && c <= 0xa0) || c === 0xad
+  || c === 0x61c || (c >= 0x2000 && c <= 0x200f) || c === 0x2028 || c === 0x2029 || (c >= 0x202a && c <= 0x202e)
+  || c === 0x205f || c === 0x2060 || (c >= 0x2066 && c <= 0x2069) || c === 0x3000 || c === 0xfeff;
+/** Drops leading whitespace, control characters and zero-width or direction marks. */
+export function trimLeadIgnorable(text) {
+  const s = String(text);
+  let i = 0;
+  while (i < s.length && isLeadIgnorable(s.charCodeAt(i))) i += 1;
+  return s.slice(i);
+}
+// Leading ignorable characters as UTF-8 bytes: ASCII controls and space, DEL, C1 controls, no-break
+// space, and the two and three byte spaces, zero-width and direction marks.
+const stripLeadBytes = (b) => {
+  let i = 0;
+  for (;;) {
+    if (i < b.length && (b[i] <= 0x20 || b[i] === 0x7f)) { i += 1; continue; }
+    if (i + 1 < b.length && b[i] === 0xc2 && b[i + 1] >= 0x80 && b[i + 1] <= 0xa0) { i += 2; continue; }
+    if (i + 2 < b.length && b[i] === 0xe2 && b[i + 1] === 0x80 && ((b[i + 2] >= 0x80 && b[i + 2] <= 0x8f) || (b[i + 2] >= 0xa8 && b[i + 2] <= 0xae))) { i += 3; continue; }
+    if (i + 2 < b.length && b[i] === 0xe2 && b[i + 1] === 0x81 && b[i + 2] >= 0xa0 && b[i + 2] <= 0xa9 && b[i + 2] !== 0xa5) { i += 3; continue; }
+    if (i + 2 < b.length && b[i] === 0xef && b[i + 1] === 0xbb && b[i + 2] === 0xbf) { i += 3; continue; }
+    if (i + 2 < b.length && b[i] === 0xe3 && b[i + 1] === 0x80 && b[i + 2] === 0x80) { i += 3; continue; }
+    break;
+  }
+  return i ? b.subarray(i) : b;
+};
+const hexBytesOf = (text) => {
+  const h = text.trim().toLowerCase().replace(/^0x/, '');
+  if (!/^(?:[0-9a-f]{2})+$/.test(h)) return null;
+  return Uint8Array.from(h.match(/../g), (x) => parseInt(x, 16));
+};
+const decodeText = (b) => { try { return new TextDecoder('utf-8', { fatal: true }).decode(b); } catch { return null; } };
+/** True when these bytes are, or spell, a transaction signature hash domain. */
+function looksLikeTxDomain(b, depth = 0) {
+  const raw = stripLeadBytes(b);
+  if (startsWithTxTag(raw)) return true;
+  const text = decodeText(raw);
+  if (text === null) return false;
+  const t = trimLeadIgnorable(text);
+  const lower = t.toLowerCase();
+  if (TX_DOMAIN_LOWER.some((p) => lower.startsWith(p))) return true;
+  // The hex text of such bytes, for example "5472616e..." for "Tran...", sent as text.
+  if (depth < 2) {
+    const inner = hexBytesOf(t);
+    if (inner && looksLikeTxDomain(inner, depth + 1)) return true;
+  }
+  return false;
+}
+const startsWithTxTagText = (b) => looksLikeTxDomain(b);
 /** Throws the refusal when a message may not be signed as a message. Checks the options first. */
 export function assertMessageSignable(message, rawOpts) {
   const opts = messageOptions(rawOpts);
   const b = messageBytes(message, opts);
-  if (startsWithTxTag(b) || startsWithTxTagText(b)) throw new Error(TX_TAG_REFUSAL);
+  if (looksLikeTxDomain(b)) throw new Error(TX_TAG_REFUSAL);
+  // A text message that is the hex spelling of guarded bytes is refused as well.
+  if (opts.encoding !== 'hex' && typeof message === 'string') {
+    const inner = hexBytesOf(trimLeadIgnorable(message));
+    if (inner && looksLikeTxDomain(inner)) throw new Error(TX_TAG_REFUSAL);
+  }
   return opts;
 }
 
 /** The 32 byte digest the wallet signs for a message under these options. */
 export function messageDigest(message, rawOpts) {
-  const opts = messageOptions(rawOpts);
+  const opts = assertMessageSignable(message, rawOpts);
   const b = messageBytes(message, opts);
-  if (startsWithTxTag(b) || startsWithTxTagText(b)) throw new Error(TX_TAG_REFUSAL);
   if (opts.hash === 'sha256') return sha256(b);
   if (opts.hash === 'blake2b') return blake2b(b, { dkLen: 32 });
   return blake2b(b, { dkLen: 32, key: DOMAIN_KEY });
