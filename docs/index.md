@@ -11,6 +11,10 @@
 
 ## Choose the right interface
 
+The ticket flow illustrates the boundary. Covex presents the ticket price, change, fee and total cost in the page. A separate **Request signature** action hands the reviewed inputs to the connected provider. The provider can still refuse. An injected provider can keep the initiating page open. The hosted wallet uses its own top-level origin for approval.
+
+For integration tests, see the [ticket planner and consent fixture](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/ticketApproval.test.js) and [browser interruption test](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/check-phase1-mobile.mjs). Both use synthetic inputs. Each additional ticket requires a new review. A cancelled request must never trigger a second transport.
+
 | Environment | Interface | Source |
 | --- | --- | --- |
 | Page with the extension installed | `window.covex` | [Injected provider](../frontend/src/wallet/ext/providerShape.js) |

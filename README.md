@@ -11,11 +11,16 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 
 ## Before you approve
 
-If the browser interrupted approval, [return to the original review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md). Check for an existing submission before retrying.
+| Request | What to check |
+| --- | --- |
+| Connect | Only share your selected public account with the site you intended to open. |
+| Approve terms | Read the entire message. Compare the agreement version, participants and amount with your own copy. A later payment needs a separate review. |
+| Sign a transaction | Check the account, network, recipient, lock, change, fee and total wallet cost. A custom output can restrict future access. |
+| Retry after interruption | [Resume the original review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md). If a transaction may have been submitted, check its status before trying again. |
 
 1. Open [wallet.covex.studio](https://wallet.covex.studio) directly. Check the domain. Back up your recovery words offline before relying on the wallet. A passphrase unlocks the local vault. It cannot restore a lost vault by itself.
-2. Connect only to a site you recognize. Connecting can share your public account. Each signature request has its own approval.
-3. Check the requesting origin, selected account, network, recipient, lock conditions, total wallet change and fee. Decline if you cannot explain an output or the authority the signature grants.
+2. Compare the requesting origin with the site you opened. A page can describe a transaction incorrectly. Rely on the wallet's independent review and decline any output you cannot explain.
+3. If an event uses a custom interface, [inspect its public files](https://github.com/CovexStudio/Covex/blob/main/docs/event-inspection.md) before signing. An interface change cannot by itself alter an existing lock.
 
 <p align="center">
   <a href="assets/guide/setup.jpg"><img src="assets/guide/setup.jpg" width="31%" alt="Blank hosted wallet setup screen"></a>
