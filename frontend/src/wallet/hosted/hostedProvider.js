@@ -199,7 +199,9 @@ export function consumeUrlReturn(host = typeof window !== 'undefined' ? window :
   try { pend = JSON.parse(local.get(URL_PENDING_PREFIX + res.nonce) || 'null'); } catch { pend = null; }
   const ownHash = pend && typeof pend.hash === 'string' && pend.hash.startsWith('#') && !pend.hash.startsWith('#covex') ? pend.hash : '';
   try { host.history.replaceState(host.history.state, '', host.location.pathname + host.location.search + ownHash); } catch { /* harmless */ }
-  if (!pend) return null;
+  if (!pend || pend.id !== res.id || !Number.isFinite(pend.t) ||
+      Date.now() - pend.t > HOSTED_REQUEST_TIMEOUT_MS || Date.now() < pend.t ||
+      (pend.base && pend.base !== host.location.origin + host.location.pathname + host.location.search)) return null;
   local.del(URL_PENDING_PREFIX + res.nonce);
   local.set(URL_RESULT_PREFIX + res.nonce, JSON.stringify(res));
   const keep = () => {
@@ -950,11 +952,23 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     return true;
   }
 
-  /** The connect promise of a page that is on its way out. It never settles on its own: the
-   *  page is replaced by the wallet. Coming back from the browser's back-forward cache rejects
+  /** The connect promise of a page that is on its way out. It expires if the
+   *  browser blocks navigation. Coming back from the browser's back-forward cache rejects
    *  it, so a person who backs out of the wallet is not left on a spinner. */
   function pendingForRedirect() {
-    return new Promise((_resolve, reject) => { redirectWaiters.add(reject); });
+    return new Promise((_resolve, reject) => {
+      const finish = (error) => {
+        clearTimeout(timer);
+        redirectWaiters.delete(finish);
+        reject(error);
+      };
+      const timer = setTimeout(() => {
+        redirecting = false;
+        cancelWalletRedirect(host);
+        finish(new Error('Wallet connection timed out. Connect again.'));
+      }, connectRequestTimeoutMs);
+      redirectWaiters.add(finish);
+    });
   }
   host.addEventListener('pageshow', (event) => {
     if (!redirecting || !event || event.persisted !== true) return;
@@ -1102,13 +1116,13 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
    *  card, hands the answer to this tab and closes itself. When no window can open, this tab goes
    *  to the wallet and comes back to the same address with the answer. */
   function urlRequest(type, payload) {
+    if (urlCancel) return Promise.reject(new Error('A wallet request is already open. Complete or cancel it first.'));
     const key = urlPayloadKey(type, payload);
     const replay = takeReplay(key);
     if (replay) {
       if (replay.ok) return Promise.resolve(replay.result);
       return Promise.reject(replay.cancelled ? cancelledError(type) : new Error(replay.error || 'Covex Wallet refused the request.'));
     }
-    if (urlCancel) urlCancel();
     const nonce = randomNonceHex(host);
     const id = randomRequestId();
     let href = '';
@@ -1123,7 +1137,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       return Promise.reject(new Error('Covex Wallet could not take this request. Try again.'));
     }
     const pendKey = URL_PENDING_PREFIX + nonce;
-    localStore.set(pendKey, JSON.stringify({ id, type, key, hash: ownHash, t: Date.now() }));
+    localStore.set(pendKey, JSON.stringify({ id, type, key, base, hash: ownHash, t: Date.now() }));
     return new Promise((resolve, reject) => {
       let done = false;
       let win = null;
@@ -1133,6 +1147,9 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
         done = true;
         host.removeEventListener('message', onMessage);
         host.removeEventListener('storage', onStorage);
+        host.removeEventListener('focus', resume);
+        host.removeEventListener('pageshow', resume);
+        host.document?.removeEventListener?.('visibilitychange', resume);
         clearTimeout(timer);
         clearInterval(poll);
         urlCancel = null;
@@ -1145,30 +1162,43 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
         else reject(res.cancelled ? cancelledError(type) : new Error(String(res.error || 'Covex Wallet refused the request.')));
       };
       const onMessage = (ev) => {
-        if (normalizeOrigin(ev.origin) !== walletOrigin) return;
-        if (!isUrlResponse(ev.data, nonce)) return;
+        if (Date.now() >= deadline) { resume(); return; }
+        if (!win || ev.source !== win || normalizeOrigin(ev.origin) !== walletOrigin) return;
+        if (!isUrlResponse(ev.data, nonce) || ev.data.id !== id) return;
         finish(ev.data);
       };
       const onStorage = (ev) => {
+        if (Date.now() >= deadline) { finish({ ok: false, error: 'Wallet request timed out. Retry signing.' }); return; }
         if (!ev || ev.key !== URL_RESULT_PREFIX + nonce || !ev.newValue) return;
         let r = null;
         try { r = JSON.parse(ev.newValue); } catch { return; }
-        if (isUrlResponse(r, nonce)) finish(r);
+        if (isUrlResponse(r, nonce) && r.id === id) finish(r);
       };
       host.addEventListener('message', onMessage);
+      const deadline = Date.now() + requestTimeoutMs;
+      const resume = () => {
+        if (done) return;
+        if (Date.now() >= deadline) {
+          finish({ ok: false, error: 'Wallet request timed out. Retry signing.' });
+          return;
+        }
+        const key = URL_RESULT_PREFIX + nonce;
+        onStorage({ key, newValue: localStore.get(key) });
+      };
       host.addEventListener('storage', onStorage);
+      host.addEventListener('focus', resume);
+      host.addEventListener('pageshow', resume);
+      host.document?.addEventListener?.('visibilitychange', resume);
       const timer = setTimeout(() => finish({ ok: false, error: 'Covex Wallet did not answer in time. Open it and try again.' }), requestTimeoutMs);
       const poll = setInterval(() => {
-        if (!win) return;
+        resume();
+        if (done || !win) return;
         let closed;
         try { closed = win.closed; } catch { closed = true; }
         if (!closed) { closedAt = 0; return; }
         if (!closedAt) { closedAt = Date.now(); return; }
         if (Date.now() - closedAt < URL_CLOSE_GRACE_MS) return;
-        let r = null;
-        try { r = JSON.parse(localStore.get(URL_RESULT_PREFIX + nonce) || 'null'); } catch { r = null; }
-        if (r && isUrlResponse(r, nonce)) finish(r);
-        else finish({ ok: false, cancelled: true });
+        finish({ ok: false, cancelled: true });
       }, 250);
       const openTab = () => {
         const w = openHostedWindow(popupUrl, WINDOW_NAME, hostedWalletWindowFeatures(host));
@@ -1182,10 +1212,10 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       const goHere = () => {
         let target;
         try { target = buildUrlRequestUrl(walletUrl, { mode: REQUEST_MODES.REDIRECT, returnUrl: base, nonce, id, type, payload }); } catch { return false; }
-        localStore.set(pendKey, JSON.stringify({ id, type, key, hash: ownHash, t: Date.now(), redirect: true }));
+        localStore.set(pendKey, JSON.stringify({ id, type, key, base, hash: ownHash, t: Date.now(), redirect: true }));
         try { if (host.scrollY > 0) host.sessionStorage.setItem('covex.connectReturn.scroll', String(Math.round(host.scrollY))); } catch { /* scroll is a nicety */ }
-        clearInterval(poll);
-        clearTimeout(timer);
+        // Keep the deadline alive if navigation is suppressed or the page is restored.
+        if (!localStore.get(pendKey)) return false;
         try { (cfg.navigate || ((url) => host.location.assign(url)))(target); } catch { return false; }
         return true;
       };
@@ -1198,7 +1228,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
         let alreadyOpen = false;
         try { alreadyOpen = !!win && !win.closed; } catch { alreadyOpen = false; }
         if (alreadyOpen) { try { win.focus(); } catch { /* not focusable */ } return; }
-        if (!openTab()) goHere();
+        if (!openTab() && !goHere()) finish({ ok: false, error: 'Cannot open Covex Wallet. Allow browser storage and pop-ups, then retry.' });
       };
       openTab();
     });
@@ -1206,7 +1236,6 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
 
   /** The transport providerShape.js consumes. */
   async function transportOnce(type, payload) {
-    if (wantsUrlRequest(type)) return urlRequest(type, payload);
     if (useIframe && SENSITIVE_TYPES.has(type)) {
       throw new Error(EMBEDDED_APPROVAL_BLOCKED_MESSAGE);
     }
@@ -1215,10 +1244,14 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       prepareCancelledAt = 0;
       if (recent) throw cancelledError(type);
     }
+    if (wantsUrlRequest(type)) return urlRequest(type, payload);
     const opening = type === OPENING_TYPE;
     const silentRead = SILENT_READ_TYPES.has(type);
     const disconnecting = type === DISCONNECT_TYPE;
 
+    // On a phone the prior tab may be suspended. A fixed-network hosted
+    // provider should not wait for that tab to approve a silent network read.
+    if (type === PAGE_MESSAGES.GET_NETWORK && hostedWalletUsesFullTab(host)) return provider.network;
     if (!alive()) {
       // Timer-driven reads never touch window.open. The site falls back to the public
       // Kaspa balance for display. Signing still summons from a real click.
@@ -1362,6 +1395,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
      * disconnect: durable permission and the remembered account remain until the wallet sends
      *  a positive revoke acknowledgement through provider.disconnect(). */
     close() {
+      if (urlCancel) urlCancel();
       hideApprovalPrompt();
       if (useIframe) {
         removeIframeOverlay();
@@ -1397,6 +1431,9 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       }
     },
     isOpen: alive,
+    cancelSigning() {
+      if (urlCancel || SIGNING_TYPES.has(promptType) || promptType === 'PREPARE') cancelFromPrompt();
+    },
     /** Site overlay while the page builds a transaction. The wallet window is already open
      *  from the click, but SIGN_PSKT has not been posted yet, so Home looks idle. */
     signalBusy: () => {

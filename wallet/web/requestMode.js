@@ -164,6 +164,12 @@ export function createRequestFlow(cfg) {
         const opener = win.opener;
         if (opener && !opener.closed) { opener.postMessage(response, params.siteOrigin); posted = true; }
       } catch { posted = false; }
+      // A detached opener cannot receive postMessage. Closing here would discard
+      // the only result. Return through the validated site route and nonce instead.
+      if (!posted && target) {
+        schedule(() => win.location.replace(target), REDIRECT_DELAY_MS);
+        return true;
+      }
       schedule(() => {
         try { win.close(); } catch { /* the browser decides */ }
         schedule(() => {

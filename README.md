@@ -185,3 +185,9 @@ An origin that is not approved sees nothing. An empty allowlist refuses every or
 ## License
 
 [MIT](LICENSE). Copyright 2026 Covex Studio. The same license as [Covex](https://github.com/CovexStudio/Covex).
+
+## Release verification
+
+Run the wallet tests and builds from the matching Covex frontend as described above. With both repositories checked out next to each other on main, run `node scripts/check-wallet-parity.mjs` there before publishing. The command compares tracked runtime files, including the hosted transport and extension. Wallet-specific test adapters may differ.
+
+A hosted review must remain in a top-level wallet context. When the opener is detached the wallet returns the result through the validated origin and nonce. The site checks the request ID, deadline and route before accepting it. Mempool hints are short-lived and only recorded on a matching relay response. Unknown submission outcomes must be reconciled before another payment.

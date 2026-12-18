@@ -112,7 +112,10 @@ describe('broadcastTransaction - the walk', () => {
 
   it('a public rejection is a final node verdict when no earlier POST lost its response', async () => {
     const rejected = fakeFetch({ [SITE]: res(404, 'no relay here'), [PUBLIC_REST_BROADCAST_URL]: res(400, 'orphan') });
-    await expect(broadcastTransaction(REST_TX, opts(rejected))).rejects.toThrow(/HTTP 400.*orphan/);
+    // An orphan (the coin is gone) is a collided spend: plain words, code coin_moved, node text kept.
+    await expect(broadcastTransaction(REST_TX, opts(rejected))).rejects.toMatchObject({ nodeVerdict: true, code: 'coin_moved', nodeText: expect.stringMatching(/orphan/), message: 'Someone entered at the same moment. Nothing was taken. Sign again to enter.' });
+    const fee = fakeFetch({ [SITE]: res(404, 'no relay here'), [PUBLIC_REST_BROADCAST_URL]: res(400, 'fee too low') });
+    await expect(broadcastTransaction(REST_TX, opts(fee))).rejects.toThrow(/HTTP 400.*fee too low/);
   });
 
   it('keeps the outcome UNKNOWN when a relay answers 5xx after possibly submitting and the replay is rejected', async () => {
