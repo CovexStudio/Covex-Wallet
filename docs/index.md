@@ -1,0 +1,64 @@
+# Integrating Covex Wallet
+
+[Wallet overview](../README.md) · [Developer source](../frontend/src/wallet/) · [Build and test](../README.md#build-and-test) · [Recovery files](https://github.com/CovexStudio/covex-recovery)
+
+<picture>
+  <source media="(max-width: 720px)" srcset="../assets/guide/ecosystem-mobile.svg">
+  <img src="../assets/guide/ecosystem.svg" alt="Covex publishes the interface. Covex Wallet signs after approval. Kaspa verifies the spend. Offline recovery provides a separate path for supported contracts." width="1200">
+</picture>
+
+## Choose the right interface
+
+| Environment | Interface | Source |
+| --- | --- | --- |
+| Page with the extension installed | `window.covex` | [Injected provider](../frontend/src/wallet/ext/providerShape.js) |
+| Browser using the hosted wallet | Separate top-level wallet window and origin-bound messages | [Provider](../frontend/src/wallet/hosted/hostedProvider.js) · [Protocol](../frontend/src/wallet/hosted/protocol.js) |
+| A creator page running inside Studio | The host's `Covex.wallet` API | [Creator SDK](https://github.com/CovexStudio/Covex/blob/main/frontend/public/site-sdk/v1.js) |
+
+The extension provider and the Studio SDK have different names, return types and permission boundaries. Check the [extension message definitions](../frontend/src/wallet/ext/messages.js) before adding an integration. Vault creation, unlock and recovery controls belong to the wallet UI.
+
+### Extension connections
+
+Call `getAccounts()` for an existing connection. Request new access with `requestAccounts()` from a user action. A request can be declined or expire. Clear any unsigned preview when the current identity changes, and use `removeListener` when leaving the screen.
+
+```js
+function observeWallet(provider, invalidatePreview) {
+  const events = ['accountsChanged', 'networkChanged']
+  for (const event of events) provider.on(event, invalidatePreview)
+  return () => {
+    for (const event of events) provider.removeListener(event, invalidatePreview)
+  }
+}
+```
+
+The returned function releases both listeners. Read the current network and account again immediately before requesting approval. Do not sign automatically after reconnecting.
+
+### Hosted requests
+
+The wallet and application run on separate origins. The [router](../frontend/src/wallet/hosted/hostedRouter.js) checks the requesting origin. The [approval UI](../wallet/web/connect.js) presents the site, account, network and transaction and rejects framed approvals. A URL handoff has different origin evidence from a browser-stamped message. Verify the origin shown on screen.
+
+A hosted connection approval allows up to ten minutes for setup. The router's signature approval window is two minutes. Calling applications can have their own time limits. Match replies to the active request and discard late responses. Never convert cancellation into an alternate signing method.
+
+## Before assembling a transaction
+
+1. Preserve the input order, outpoints, previous amounts, locks and the complete output list. Represent sompi as exact integers.
+2. Select the intended input indexes and signature types. The [PSKT parser](../frontend/src/wallet/ext/signPskt.js) calculates input digests. A custom script can require additional arguments or signatures.
+3. Display the recipient locks, amount, fee, change and any contractual restrictions. For a script the wallet cannot fully explain, verify the rule independently or decline.
+4. Verify each returned signature for its intended public key and digest. Reject any rewrite of the reviewed transaction. Inspect the [Covex verifier](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/verifyPlanSignatures.js).
+5. Track submission by transaction ID. An accepted relay response and on-chain confirmation are separate observations. See [pending inputs](../frontend/src/wallet/core/pendingChain.js) and the [hosted send journal](../frontend/src/wallet/hosted/sendJournal.js).
+
+## Troubleshooting
+
+| Symptom | Action |
+| --- | --- |
+| No injected provider | Check installation and site permissions, or use the application's hosted option. |
+| No accounts returned | Check the active vault and origin. Allow the user to request a connection explicitly. |
+| Request changed or expired | Decline, refresh the intended state and review the new request. |
+| Submission outcome unknown | Check the transaction ID in history and wait for an authoritative result before retrying. |
+| Shell and application disagree | Compare [wallet](https://wallet.covex.studio/build-info.json) and [site](https://covex.studio/build-info.json) protocol versions. Preserve local vault data when diagnosing cached assets. |
+
+## Glossary
+
+**Origin** combines scheme, hostname and port. **Vault** is the encrypted local record for a wallet. **PSKT** refers to a partially signed Kaspa transaction. This provider expects its documented JSON shape. **Sighash** identifies what an input signature commits to. **P2SH** commits to a script hash. **Sompi** are integer currency units, with 100,000,000 per KAS.
+
+[Contribution and testing notes](../CONTRIBUTING.md) · [Wallet code](../wallet/web/) · [Extension code](../wallet/extension/)

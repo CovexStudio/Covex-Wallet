@@ -1,201 +1,110 @@
-<p align="center">
-  <picture>
-    <source media="(max-width: 720px)" srcset="assets/readme/hero-narrow.png">
-    <img src="assets/readme/hero.png" alt="Covex. The key stays on the device." width="1050">
-  </picture>
-</p>
+<picture>
+  <source media="(max-width: 720px)" srcset="assets/guide/hero-mobile.svg">
+  <img src="assets/guide/hero.svg" alt="Covex Wallet. The key stays on the device. Review a transaction before you sign." width="1200">
+</picture>
 
-<p align="center">The key stays on the device.</p>
+**[Open Covex Wallet](https://wallet.covex.studio)** · [Build on Covex](https://covex.studio/sandbox) · [Integration guide](docs/index.md) · **[Covenant recovery](https://github.com/CovexStudio/covex-recovery)**
 
-<p align="center">
-  
-  <a href="https://wallet.covex.studio">Open the wallet</a>
-  
-  <a href="https://github.com/CovexStudio/Covex">Covex</a>
-  
-  <a href="https://github.com/CovexStudio/covex-recovery">Recovery</a>
-</p>
+# Covex Wallet
 
-Sign a send, or the spend a Covex page asks for, from the hosted wallet or the extension. The seed is not sent to Covex.
+A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, send a payment and review covenant transactions. The [hosted wallet](wallet/web/) and [extension](wallet/extension/) share the signing code. Each stores its own encrypted vault on the device.
+
+## Before you approve
+
+1. Open [wallet.covex.studio](https://wallet.covex.studio) directly. Check the domain. Back up your recovery words offline before relying on the wallet. A passphrase unlocks the local vault. It cannot restore a lost vault by itself.
+2. Connect only to a site you recognize. Connecting can share your public account. Each signature request has its own approval.
+3. Check the requesting origin, selected account, network, recipient, lock conditions, total wallet change and fee. Decline if you cannot explain an output or the authority the signature grants.
 
 <p align="center">
-  <picture>
-    <source media="(max-width: 720px)" srcset="assets/readme/wallet-path-narrow.png">
-    <img src="assets/readme/wallet-path.png" alt="Ask, allow, unlock, rebuild, return. The page sends the transaction as JSON, not a digest. The browser sets the origin. An empty allowlist refuses every origin. argon2id, then AES-GCM, at m/44'/111111'/0'. The wallet rebuilds the 16-field message and returns 41, the 64-byte Schnorr signature, and 01. The key stays in the vault." width="1050">
-  </picture>
+  <a href="assets/guide/setup.jpg"><img src="assets/guide/setup.jpg" width="31%" alt="Blank hosted wallet setup screen"></a>
+  <a href="assets/guide/review.jpg"><img src="assets/guide/review.jpg" width="31%" alt="Isolated signing review showing origin, account, network and amounts"></a>
+  <a href="assets/guide/consent.jpg"><img src="assets/guide/consent.jpg" width="31%" alt="Explicit acknowledgment of a script output before signing"></a>
 </p>
 
-The site and the wallet are different origins, so the studio cannot read the vault. Hosted calls use `postMessage`. The marker is `covexHosted`, version 1: `hello`, `ready`, `request`, `response`, and `event`. No message uses a wildcard target. An empty allowlist refuses every origin. The extension envelope is `{ covex: 1, type, id, payload }`. A page reaches only `covex.page.*`. Unlock, import, and reveal are `covex.popup.*`, and the worker accepts those only from the extension's own origin.
+*Setup and two views of a hosted approval. The localhost origin, public account and amounts belong to an isolated test. No funds moved. Select any screen to enlarge it.*
 
-## Two doors, one library
-
-| Door | Where it runs | Code |
-|---|---|---|
-| Hosted wallet | [wallet.covex.studio](https://wallet.covex.studio), installable as a PWA | `wallet/web/` |
-| Browser extension | Chrome and Firefox, including the Firefox Android notes | `wallet/extension/` |
-| Keyring, derivation, sighash, hosted protocol | Imported by both doors | `frontend/src/wallet/` |
-
-```mermaid
-flowchart TB
-  P["A Covex page<br/>covex.studio or an approved https origin"]
-  subgraph H["Hosted wallet, wallet.covex.studio"]
-    HR["hosted router<br/>frontend/src/wallet/hosted/"]
-  end
-  subgraph E["Browser extension"]
-    CS["content script"] --> BG["background worker<br/>frontend/src/wallet/ext/"]
-  end
-  P -->|"postMessage covexHosted v1"| HR
-  P -->|"covex.page.* envelope"| CS
-  HR --> L["one library<br/>keyring, derivation, sighash, spend<br/>frontend/src/wallet/core/"]
-  BG --> L
-  L --> V[("encrypted vault<br/>argon2id, then AES-GCM")]
-```
-
-The hosted page and the extension call the same keyring and the same spend code. A signature is recomputed inside the wallet. The wallet does not sign a digest a page composed.
-
-KIP-22 receive hides the public key until the coin is spent. It is a P2SH script, not a consensus change, and it is not a post-quantum signature. An ordinary spend still reveals the key that signed. The vault parameters are in [The vault](#the-vault).
-
-The wallet signs. The node decides. Covex does not co-sign. If both sites are down, [covex-recovery](https://github.com/CovexStudio/covex-recovery) builds the spend from the script and the key, and you broadcast it yourself.
-
-## What is in this repository
-
-This tree is the wallet slice of [Covex](https://github.com/CovexStudio/Covex), with the same paths the source uses.
-
-| Path | Role |
-|---|---|
-| `wallet/web/` | The hosted app: `app.js`, the connect surface, the review screen, the build. |
-| `wallet/extension/` | Manifest, background worker, content script, popup. |
-| `frontend/src/wallet/core/` | Mnemonic, derivation, encrypted keyring, send and covenant spend. |
-| `frontend/src/wallet/ext/` | Session keyring, vault roster, the messages the page is allowed to send. |
-| `frontend/src/wallet/hosted/` | The protocol between covex.studio and wallet.covex.studio. |
-| `frontend/src/lib/` | The helpers those files import: the sighash, the covenant redeemer, the public Kaspa API, the address codec, and the return path back to the page. |
-| `server/` | Optional licensing service for a paid deploy tier. The license format is `src/core/entitlement.js`. Stripe secrets come from the environment. None are in git. |
-
-`wallet/web/app.js` imports `../../frontend/src/wallet/...` on purpose. Build it from the full Covex tree so those paths and the frontend toolchain resolve:
-
-```bash
-git clone https://github.com/CovexStudio/Covex.git
-cd Covex/frontend
-npm ci
-npm run build:webwallet
-```
-
-The built site is `wallet/web/dist/`. It is a build artifact. It is not committed.
-
-`npm run build:extension` in the same folder builds the extension into `wallet/extension/dist/`. The wallet tests live beside the code under `frontend/src/wallet/` and run with `npm test` from `Covex/frontend`. The `wallet/` and `frontend/src/wallet/` files here are the same files as in Covex.
-
-<p align="center">
-  <picture>
-    <source media="(max-width: 720px)" srcset="assets/readme/sighash-narrow.png">
-    <img src="assets/readme/sighash.png" alt="Schnorr message in order. Fields 1 to 4 hash the whole transaction. Fields 5 to 10 are this input. Field 7 on a P2SH coin is the locking script aa 20 hash 87, not the redeem script. Fields 11 to 16 are the outputs, lock time, subnetwork, gas, payload, and type byte 01. An empty native payload hashes as 32 zero bytes." width="1050">
-  </picture>
-</p>
+**Keep your recovery words private.** A website asking to connect needs no phrase. If you hold a covenant, save its separate recovery kit and [verify both recovery files](https://github.com/CovexStudio/covex-recovery#save-and-verify). The kit describes a contract and cannot restore a wallet.
 
 ## What gets signed
 
-```mermaid
-sequenceDiagram
-  autonumber
-  participant P as Page
-  participant W as Covex Wallet
-  actor U as You
-  participant K as Kaspa node
-  P->>W: signPskt with txJsonString, not a digest
-  W->>W: Is this origin approved
-  W->>U: Show the origin and the transaction the wallet parsed
-  U->>W: Approve within 120 seconds
-  W->>W: Unlock the vault, rebuild the 16 field message
-  W->>W: Schnorr sign with SIG_HASH_ALL
-  W-->>P: 41, the 64 byte signature, 01
-  P->>K: The signed transaction, through a relay or a public node
-```
+<picture>
+  <source media="(max-width: 720px)" srcset="assets/guide/flow-mobile.svg">
+  <img src="assets/guide/flow.svg" alt="Authorize the connection, inspect the request, approve in the wallet and return the signed response to the caller." width="1200">
+</picture>
 
-The wallet rebuilds the Schnorr message. The fields, in order, are blake2b:
+A site sends a transaction and identifies the inputs it wants signed. The [PSKT signer](frontend/src/wallet/ext/signPskt.js) parses that transaction, calculates the signing digest for each requested input and returns partial signatures. A complete transaction can be submitted by whoever has it. Some applications submit immediately after approval.
 
-| # | Field | Width |
-|---|---|---|
-| 1 | version | u16 |
-| 2 | previous outputs | one hash |
-| 3 | sequences | one hash |
-| 4 | sig-op counts | one hash |
-| 5 | outpoint | txid, then index |
-| 6 | previous script version | u16 |
-| 7 | previous script | length, then bytes |
-| 8 | amount | u64 |
-| 9 | sequence | u64 |
-| 10 | sig-op count | u8 |
-| 11 | outputs | one hash |
-| 12 | lock time | u64 |
-| 13 | subnetwork | 20 bytes |
-| 14 | gas | u64 |
-| 15 | payload | 32-byte hash |
-| 16 | type | byte `01` |
+For a standard Schnorr input using `SIGHASH_ALL`, the assembled witness pushes 64 signature bytes and the type byte `01`. A script-hash input may also need ordered arguments, additional signatures and the redeem script. Check the scope of any alternative signature type. See the [request review](wallet/web/requestReview.js) and [script support guide](https://github.com/CovexStudio/Covex/blob/main/docs/covenant-support.md).
 
-The three input hashes and the outputs hash run over every input and every output, in order. An empty native payload hashes as 32 zero bytes. A payload that is present is hashed as those bytes. The last byte of the message is `01`, SIG_HASH_ALL.
-
-For a P2SH coin, field 7 is the locking script `aa 20 <blake2b256 of the redeem> 87`, not the redeem script. The redeem script is revealed in the signature script, after the satisfier.
-
-The sig-op count on the input has to equal the count over the whole redeem script, both arms of an If included. The node rejects a mismatch.
-
-What comes back is 66 bytes: `41`, the 64-byte signature, `01`. The key stays in the vault.
-
-The calculator is `frontend/src/lib/redeemer/spendSighash.js`. The opcode bytes and the redeem shapes are in [Covex](https://github.com/CovexStudio/Covex#what-the-node-checks).
-
-## Why JavaScript
-
-The key stays in the browser, so the signer is JavaScript. The hosted page and the extension run the same files. Production code under `frontend/src/wallet/` does not import Kaspa wasm. The Rust that grades those transactions is in [Covex](https://github.com/CovexStudio/Covex): `backend/src/wallet_send_fixture.rs`, `wallet_covenant_fixture.rs`, and `wallet_deploy_fixture.rs` run Kaspa's script engine on what this library builds. The engine does not hold the key.
-
-## What the wallet refuses
-
-The hosted send path is mainnet only. The core does not add a fee output on a plain send beyond the fee the caller set. An error string from the core does not contain the seed.
-
-The hosted wallet refuses HTTP origins. covex.studio is pre-listed. Every other https origin is shown on the wallet, and nothing is shared until you press Connect. Each later spend is approved again, against the transaction the wallet rebuilt.
-
-## The vault
-
-Version 1. The passphrase runs through argon2id with `t = 3`, `m = 19456` KiB, `p = 1`, then AES-GCM. The salt is 16 bytes. The nonce is 12 bytes. Those parameters are stored on the vault, so a later vault can cost more without making an older one unreadable. A record outside the bounds in `frontend/src/wallet/core/keyring.js` is refused before argon2id runs, so a corrupted record cannot ask the browser for unbounded memory.
-
-The ciphertext lengths match BIP39 entropy plus the 16-byte AES-GCM tag. The seed is not in the JSON in the clear. A wrong passphrase fails the tag. A flipped byte fails the tag.
-
-The roster holds at most 8 vaults (`MAX_WALLETS` in `frontend/src/wallet/ext/vaultRoster.js`). Derivation is `m/44'/111111'/0'`.
+The hosted review asks for explicit acknowledgment when a readable script-hash output has rules the wallet cannot establish. An unreadable transaction can be refused outright. Changing accounts, switching networks or locking the wallet can invalidate an open approval.
 
 ## What a page is allowed to send
 
-The extension envelope is `{ covex: 1, type, id, payload }`. The worker checks it at every boundary. A page reaches only `covex.page.*`. Unlock, import, create, and reveal are `covex.popup.*`, and the worker accepts those only from the extension's own origin.
+The extension exposes `window.covex`. In your application's module, use a read-only check before offering a connection. An empty account list can mean the wallet is locked or the site lacks permission.
 
-| Type | What the page gets if you approve |
-|---|---|
-| `covex.page.requestAccounts` | A connection. The wallet shows the origin first. |
-| `covex.page.getAccounts` | Accounts already approved for that origin. |
-| `covex.page.disconnect` | That origin is revoked. The page does not get to name a different one. |
-| `covex.page.getNetwork` | The network. |
-| `covex.page.getBalance` | The balance. |
-| `covex.page.getPublicKey` | The x-only key. A version-0 Kaspa address is that key, encoded. |
-| `covex.page.getReceiveAddress` | The next receive address. KIP-22 hides the key until the coin is spent. |
-| `covex.page.signMessage` | A signature over a challenge. This is how a page is published. It does not spend a coin. |
-| `covex.page.signPskt` | A signature over a transaction the wallet parsed from `txJsonString` and hashed itself. |
-| `covex.page.sendKaspa` | A send. |
-| `covex.page.sendKaspaWithNote` | A send whose payload carries a short note. Unknown to an older wallet, so the call fails instead of dropping the note. |
-| `covex.page.cancelRequest` | Drops one in-flight approval from the same origin. |
+```js
+async function walletStatus(provider) {
+  if (!provider?.isCovex) return 'Covex Wallet unavailable'
+  let timer
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error('Timeout')), 8000)
+    })
+    const network = await Promise.race([provider.getNetwork(), timeout])
+    if (network !== 'mainnet') return 'Check the selected network'
+    const accounts = await Promise.race([provider.getAccounts(), timeout])
+    return accounts.length ? 'Connected' : 'Unlock or connect'
+  } catch {
+    return 'Wallet did not respond'
+  } finally {
+    clearTimeout(timer)
+  }
+}
+```
 
-The hosted page uses `postMessage` instead of the extension worker. The marker is `covexHosted`, version 1. The site sends `hello` until the wallet sends `ready` back to the origin on that hello. Then `request` and `response`. The wallet also emits `event` when accounts or the network change. Nothing in that exchange uses a wildcard target.
+Call `walletStatus(window.covex)` from your application. Only call `requestAccounts()` after the user selects Connect. See the [provider and hosted protocol guide](docs/index.md) for permissions, events and error handling.
 
-An origin that is not approved sees nothing. An empty allowlist refuses every origin. A signature approval waits up to 120 seconds. A connect waits up to 10 minutes. The hash those signatures cover is [What gets signed](#what-gets-signed).
+| User intent | Provider method | Effect |
+| --- | --- | --- |
+| Connect or revoke | `requestAccounts`, `disconnect` | Changes this origin's access |
+| Inspect | `getAccounts`, `getNetwork`, `getBalance` | Reads authorized state |
+| Authorize a message | `signMessage` | Signs the displayed message under the requested format |
+| Add transaction signatures | `signPskt` | Returns a signed response to the caller |
+| Send KAS | `sendKaspa` | Requests a payment that can reach mainnet |
 
-## License
+A connection prompt in the hosted wallet opens in a top-level page. The wallet rejects framed approvals. [Hosted messages](frontend/src/wallet/hosted/protocol.js) and [extension messages](frontend/src/wallet/ext/messages.js) have distinct formats.
 
-[MIT](LICENSE). Copyright 2026 Covex Studio. The same license as [Covex](https://github.com/CovexStudio/Covex).
+## The vault
+
+The [keyring](frontend/src/wallet/core/keyring.js) derives an encryption key from the passphrase with Argon2id and protects vault contents with AES-GCM. The signing device must be trusted while the wallet is open. Keep a separate offline backup before clearing site data, changing profiles or removing the extension.
+
+## Build and test
+
+This repository publishes the wallet source tree. Its build tooling, pinned dependencies and browser harness live in [Covex](https://github.com/CovexStudio/Covex). Use sibling checkouts on `main`, Node.js 22 and npm. The parity check compares tracked wallet runtime files before building from the Covex checkout.
+
+```sh
+git clone https://github.com/CovexStudio/Covex-Wallet.git
+git clone https://github.com/CovexStudio/Covex.git
+cd Covex/frontend
+npm ci
+node scripts/check-wallet-parity.mjs
+npm test -- --maxWorkers=4 src/wallet/
+npm run build:webwallet
+npm run build:extension
+```
+
+The outputs are `Covex/wallet/web/dist/` and `Covex/wallet/extension/dist/`. If parity fails, compare the two revisions before interpreting a build as the matching wallet release.
 
 ## Release verification
 
-Run the wallet tests and builds from the matching Covex frontend as described above. With both repositories checked out next to each other on main, run `node scripts/check-wallet-parity.mjs` there before publishing. The command compares tracked runtime files, including the hosted transport and extension. Wallet-specific test adapters may differ.
+Read the [hosted build metadata](https://wallet.covex.studio/build-info.json). Compare its commit with the wallet source revision, its protocol version with the site's [build metadata](https://covex.studio/build-info.json), and its shell hash with the asset URLs loaded by your browser.
 
-A hosted review must remain in a top-level wallet context. When the opener is detached the wallet returns the result through the validated origin and nonce. The site checks the request ID, deadline and route before accepting it. Mempool hints are short-lived and only recorded on a matching relay response. Unknown submission outcomes must be reconciled before another payment.
+With Playwright browsers installed, run the [isolated approval check](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/check-wallet-review.mjs) from `Covex/frontend`.
 
-### Signing and submission checks
+```sh
+node scripts/check-wallet-review.mjs chromium firefox webkit
+```
 
-Review the selected account, network, recipient locks, values and fee. Locking the wallet or changing accounts invalidates the displayed approval. If the wallet cannot interpret a script, inspect its details before acknowledging the risk. An acknowledgment alone never authorizes signing.
+The harness substitutes a test keyring and exercises review, cancellation, account changes and explicit approval without issuing signatures. If a real submission loses its reply, check wallet history and the transaction ID before taking another action. A browser-local reservation cannot coordinate other devices.
 
-The wallet computes the transaction ID from the submitted snapshot. It only records a pending output on a matching acceptance. An uncertain reply reserves the inputs temporarily. Check wallet history before taking another action. This protection is local to the browser origin and cannot coordinate other devices.
-
-From the matching Covex frontend, run `npm run build:webwallet` and `node scripts/check-wallet-review.mjs chromium firefox webkit` with Playwright installed. The harness replaces the keyring with an isolated fixture and tests account changes, locking, rejection and explicit approval at desktop and mobile sizes.
+[Integration notes and troubleshooting](docs/index.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
