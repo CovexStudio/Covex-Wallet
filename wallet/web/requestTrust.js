@@ -29,3 +29,18 @@ export function sealLine(review) {
   if (!review || typeof review !== 'object') return { approve: false, text: SEAL_MISSING };
   return review.sealsAll === true ? { approve: true, text: SEAL_ALL } : { approve: true, text: SEAL_PARTIAL };
 }
+
+// Consent belongs to the reviewed account and request. Re-read the active
+// wallet when the user confirms, including after a lock or another tab opens.
+export function assertReviewedSigner(shown, active) {
+  if (!shown?.address || !shown.network || shown.locked || active?.locked ||
+      active?.network !== shown.network || active.address !== shown.address) {
+    const error = new Error('The active wallet or network changed. Decline this request and review it again with the correct account.');
+    error.reviewExpired = true;
+    throw error;
+  }
+}
+
+export function needsScriptReview(review) {
+  return !!review?.outputs?.some(output => output.role === 'unknown' || output.role === 'other-script');
+}

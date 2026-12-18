@@ -11,7 +11,7 @@ import {
 // second (owner decision, 2026-09-06). These tests pin the order, and the two answers that
 // must STOP the walk: a 400 (the node's verdict on this exact transaction) and a 504 (the
 // site's node went silent after taking the transaction, so it may already be in the mempool
-// and must not be resubmitted anywhere). Everything else moves on.
+// and must not be resubmitted anywhere). Only a relay known not to have submitted permits fallback.
 
 const REST_TX = { transaction: { version: 0, inputs: [], outputs: [] }, allowOrphan: false };
 const TXID = transactionIdFor(REST_TX);
@@ -89,10 +89,10 @@ describe('broadcastTransaction - the walk', () => {
     expect(String(warn.mock.calls[0][0])).toMatch(/could not relay \(HTTP 503\)/);
   });
 
-  it('moves on when the site is unreachable (transport failure) or has no API there (404)', async () => {
+  it('stops after a transport failure and falls back only when the relay is absent (404)', async () => {
     const down = fakeFetch({ [SITE]: new TypeError('Failed to fetch'), [PUBLIC_REST_BROADCAST_URL]: res(200, { transactionId: TXID }) });
-    await expect(broadcastTransaction(REST_TX, opts(down))).resolves.toBe(TXID);
-    expect(down.calls).toEqual([SITE, PUBLIC_REST_BROADCAST_URL]);
+    await expect(broadcastTransaction(REST_TX, opts(down))).rejects.toMatchObject({ outcomeUnknown: true });
+    expect(down.calls).toEqual([SITE]);
     const noApi = fakeFetch({ [SITE]: res(404, 'not found'), [PUBLIC_REST_BROADCAST_URL]: res(200, { transactionId: TXID }) });
     await expect(broadcastTransaction(REST_TX, opts(noApi))).resolves.toBe(TXID);
     expect(noApi.calls).toEqual([SITE, PUBLIC_REST_BROADCAST_URL]);
@@ -118,7 +118,7 @@ describe('broadcastTransaction - the walk', () => {
     await expect(broadcastTransaction(REST_TX, opts(fee))).rejects.toThrow(/HTTP 400.*fee too low/);
   });
 
-  it('keeps the outcome UNKNOWN when a relay answers 5xx after possibly submitting and the replay is rejected', async () => {
+  it('keeps the outcome UNKNOWN when a relay answers 5xx after possibly submitting, with no replay', async () => {
     const fetchImpl = fakeFetch({
       [SITE]: res(503, 'relay lost its node response'),
       [PUBLIC_REST_BROADCAST_URL]: res(400, 'already known or orphan'),
@@ -126,8 +126,8 @@ describe('broadcastTransaction - the walk', () => {
     let error;
     try { await broadcastTransaction(REST_TX, opts(fetchImpl)); } catch (caught) { error = caught; }
     expect(error).toMatchObject({ outcomeUnknown: true, txid: TXID });
-    expect(error.message).toMatch(/previous endpoint lost its response.*UNKNOWN/i);
-    expect(fetchImpl.calls).toEqual([SITE, PUBLIC_REST_BROADCAST_URL]);
+    expect(error.message).toMatch(/HTTP 503.*UNKNOWN/i);
+    expect(fetchImpl.calls).toEqual([SITE]);
   });
 
   it('a final transport failure is UNKNOWN with the deterministic txid and blocks blind retry', async () => {
@@ -136,12 +136,12 @@ describe('broadcastTransaction - the walk', () => {
     try { await broadcastTransaction(REST_TX, opts(allDown)); } catch (caught) { error = caught; }
     expect(error).toMatchObject({ outcomeUnknown: true, txid: TXID });
     expect(error.message).toMatch(/outcome is UNKNOWN.*explorer\.kaspa\.org.*before doing anything else/i);
-    expect(allDown.calls).toEqual([SITE, PUBLIC_REST_BROADCAST_URL]);
+    expect(allDown.calls).toEqual([SITE]);
   });
 
   it('a final public 5xx is no verdict and remains UNKNOWN', async () => {
     const fetchImpl = fakeFetch({
-      [SITE]: res(503, 'site node down'),
+      [SITE]: res(404, 'no site relay'),
       [PUBLIC_REST_BROADCAST_URL]: res(503, 'public node unavailable'),
     });
     let error;
@@ -150,7 +150,7 @@ describe('broadcastTransaction - the walk', () => {
     expect(error.message).toMatch(/UNKNOWN/);
   });
 
-  it('keeps the outcome UNKNOWN when an earlier POST lost its response and a replay is rejected', async () => {
+  it('keeps the outcome UNKNOWN when the POST lost its response and does not attempt a replay', async () => {
     const fetchImpl = fakeFetch({
       [SITE]: new TypeError('response lost after POST'),
       [PUBLIC_REST_BROADCAST_URL]: res(400, 'already known or orphan'),
@@ -158,7 +158,8 @@ describe('broadcastTransaction - the walk', () => {
     let error;
     try { await broadcastTransaction(REST_TX, opts(fetchImpl)); } catch (caught) { error = caught; }
     expect(error).toMatchObject({ outcomeUnknown: true, txid: TXID });
-    expect(error.message).toMatch(/previous endpoint lost its response.*UNKNOWN/i);
+    expect(error.message).toMatch(/endpoint lost its response.*UNKNOWN/i);
+    expect(fetchImpl.calls).toEqual([SITE]);
   });
 
   it('an abort after submission starts is UNKNOWN because the POST may have been accepted', async () => {

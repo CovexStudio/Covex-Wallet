@@ -22,6 +22,7 @@
 // when the wallet is closed, which is the auto-open glitch visitors saw on a timer. Only
 // requestAccounts (Connect) and a user-gesture signing/send may open a window.
 
+import { blake2b } from '@noble/hashes/blake2b';
 import { createCovexProvider } from '../ext/providerShape.js';
 import { PAGE_MESSAGES, PROVIDER_EVENTS, isSendType } from '../ext/messages.js';
 import { HOSTED_CONNECT_APPROVAL_TIMEOUT_MS } from './hostedRouter.js';
@@ -164,7 +165,15 @@ function randomNonceHex(host) {
 }
 
 export function urlPayloadKey(type, payload) {
-  try { return type + '|' + JSON.stringify(payload ?? {}); } catch { return type + '|'; }
+  // A replay compares the exact request. Never duplicate its unsigned PSKT
+  // or message in localStorage. Non-serializable requests cannot be replayed.
+  const bytes = new TextEncoder().encode(JSON.stringify([type, payload ?? {}]));
+  return Array.from(blake2b(bytes, { dkLen: 32 }), b => b.toString(16).padStart(2, '0')).join('');
+}
+
+function browserStorage(host, name) {
+  // Safari and embedded browsers can throw even on the property getter.
+  try { return host?.[name] ?? null; } catch { return null; }
 }
 
 function safeStore(store) {
@@ -178,7 +187,7 @@ function safeStore(store) {
 function readReplay(session) {
   try {
     const list = JSON.parse(session.get(URL_REPLAY_KEY) || '[]');
-    return Array.isArray(list) ? list.filter((r) => r && Date.now() - Number(r.t) < URL_REPLAY_MAX_AGE_MS) : [];
+    return Array.isArray(list) ? list.filter((r) => r && Number.isFinite(r.t) && r.t <= Date.now() && Date.now() - r.t < URL_REPLAY_MAX_AGE_MS && /^[a-f0-9]{64}$/.test(r.key)) : [];
   } catch { return []; }
 }
 
@@ -193,15 +202,16 @@ export function consumeUrlReturn(host = typeof window !== 'undefined' ? window :
   try { hash = String(host.location.hash || ''); } catch { return null; }
   const res = parseUrlReturnHash(hash);
   if (!res) return null;
-  const local = safeStore(typeof host.localStorage !== 'undefined' ? host.localStorage : null);
-  const session = safeStore(typeof host.sessionStorage !== 'undefined' ? host.sessionStorage : null);
+  const local = safeStore(browserStorage(host, 'localStorage'));
+  const session = safeStore(browserStorage(host, 'sessionStorage'));
   let pend = null;
   try { pend = JSON.parse(local.get(URL_PENDING_PREFIX + res.nonce) || 'null'); } catch { pend = null; }
-  const ownHash = pend && typeof pend.hash === 'string' && pend.hash.startsWith('#') && !pend.hash.startsWith('#covex') ? pend.hash : '';
+  const matches = pend && pend.id === res.id && Number.isFinite(pend.t) &&
+    Date.now() - pend.t <= HOSTED_REQUEST_TIMEOUT_MS && Date.now() >= pend.t &&
+    pend.base === host.location.origin + host.location.pathname + host.location.search;
+  const ownHash = matches && typeof pend.hash === 'string' && pend.hash.startsWith('#') && !pend.hash.startsWith('#covex') ? pend.hash : '';
   try { host.history.replaceState(host.history.state, '', host.location.pathname + host.location.search + ownHash); } catch { /* harmless */ }
-  if (!pend || pend.id !== res.id || !Number.isFinite(pend.t) ||
-      Date.now() - pend.t > HOSTED_REQUEST_TIMEOUT_MS || Date.now() < pend.t ||
-      (pend.base && pend.base !== host.location.origin + host.location.pathname + host.location.search)) return null;
+  if (!matches) return null;
   local.del(URL_PENDING_PREFIX + res.nonce);
   local.set(URL_RESULT_PREFIX + res.nonce, JSON.stringify(res));
   const keep = () => {
@@ -280,7 +290,7 @@ export function createHostedWalletConnection(cfg) {
   // human there. Clearing it is the disconnect.
   const STORE_KEY = 'covex_hosted_wallet_address';
   const store = cfg.store !== undefined ? cfg.store
-    : (typeof localStorage !== 'undefined' ? localStorage : null);
+    : browserStorage(globalThis, 'localStorage');
   const readStored = () => {
     try { return store ? store.getItem(STORE_KEY) : null; } catch { return null; }
   };
@@ -1099,8 +1109,8 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     if (useIframe || !isUrlRequestType(type) || urlRequestsMode === 'never') return false;
     return urlRequestsMode === 'always' || hostedWalletUsesFullTab(host);
   }
-  const localStore = safeStore(cfg.urlStore !== undefined ? cfg.urlStore : (typeof localStorage !== 'undefined' ? localStorage : null));
-  const sessionStore = safeStore(cfg.replayStore !== undefined ? cfg.replayStore : (typeof sessionStorage !== 'undefined' ? sessionStorage : null));
+  const localStore = safeStore(cfg.urlStore !== undefined ? cfg.urlStore : browserStorage(globalThis, 'localStorage'));
+  const sessionStore = safeStore(cfg.replayStore !== undefined ? cfg.replayStore : browserStorage(globalThis, 'sessionStorage'));
 
   function takeReplay(key) {
     const list = readReplay(sessionStore);
@@ -1117,7 +1127,10 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
    *  to the wallet and comes back to the same address with the answer. */
   function urlRequest(type, payload) {
     if (urlCancel) return Promise.reject(new Error('A wallet request is already open. Complete or cancel it first.'));
-    const key = urlPayloadKey(type, payload);
+    let key;
+    try {
+      key = urlPayloadKey(type, [host.location?.href || '', readStored(), payload]);
+    } catch { return Promise.reject(new Error('Cannot prepare this request. Rebuild the transaction and try again.')); }
     const replay = takeReplay(key);
     if (replay) {
       if (replay.ok) return Promise.resolve(replay.result);

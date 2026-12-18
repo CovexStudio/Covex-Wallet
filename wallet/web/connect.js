@@ -39,7 +39,7 @@ import {
 } from '../../frontend/src/wallet/hosted/sendJournal.js';
 import { describeLockingScript } from './scriptReadout.js';
 import { reviewSignRequest } from './requestReview.js';
-import { originTrust, sealLine } from './requestTrust.js';
+import { originTrust, sealLine, assertReviewedSigner, needsScriptReview } from './requestTrust.js';
 import { messageWords, messageDigest } from '../../frontend/src/wallet/core/signMessage.js';
 import { formatKas, middleTruncate } from './walletView.js';
 import { schnorrXonlyHexFromAddress } from '../../frontend/src/lib/multiparty/kaspaAddress.js';
@@ -810,6 +810,18 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     decline.textContent = 'Decline';
     actions.append(decline, approve);
     sheet.append(actions);
+    if (!state.locked && state.address) {
+      const account = document.createElement('div');
+      account.className = 'review-account';
+      const network = document.createElement('strong');
+      network.textContent = state.network || 'Network unavailable';
+      const signer = document.createElement('code');
+      signer.textContent = middleTruncate(state.address, 14, 8);
+      signer.title = state.address;
+      signer.setAttribute('aria-label', 'Active account ' + state.address);
+      account.append(network, signer);
+      detailBox.append(account);
+    }
     card.append(sheet);
 
     decline.onclick = () => router.settleApproval(item.id, false).catch(() => {});
@@ -974,7 +986,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
         return;
       }
       if (item.kind === 'signMessage') {
-        renderSignMessage(item, detailBox, approve);
+        renderSignMessage(item, detailBox, approve, state);
         if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
           try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
         }
@@ -995,11 +1007,20 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       await fn();
     } catch (e) {
       if (e?.previewRefreshed) return;
-      button.disabled = !!e?.outcomeUnknown;
+      button.disabled = !!e?.outcomeUnknown || !!e?.reviewExpired;
+      if (e?.reviewExpired) button.textContent = 'Review expired';
       const err = document.createElement('p');
       err.className = 'warn';
       err.textContent = String(e && e.message ? e.message : e);
-      button.parentElement.before(err);
+      if (!button.isConnected) return;
+      err.setAttribute('role', 'alert');
+      const detail = button.closest('.approval-sheet')?.querySelector('.req-detail');
+      if (detail) {
+        detail.querySelector('[data-action-error]')?.remove();
+        err.dataset.actionError = 'true';
+        detail.append(err);
+        err.scrollIntoView({ block: 'nearest' });
+      } else button.parentElement.before(err);
       if (e?.outcomeUnknown && e?.txid) appendTransactionLink(err, e.txid, ' Open this transaction.');
     }
   }
@@ -1500,7 +1521,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
   /** A message signature. The MESSAGE ITSELF is the whole disclosure: it is what the signature
    *  authorizes, so it is rendered verbatim and in full rather than summarized or truncated.
    *  Covex uses these to prove ownership of a covenant before publishing its page. */
-  function renderSignMessage(item, box, approve) {
+  function renderSignMessage(item, box, approve, state) {
     const pre = document.createElement('pre');
     pre.className = 'msg-body';
     pre.textContent = item.payload.message;
@@ -1536,6 +1557,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     tech.append(sum, reviewBlock('tx-digest', 'Digest', [digestHex]));
     box.append(tech);
     approve.onclick = () => run(approve, async () => {
+      assertReviewedSigner(state, await keyring.getState());
       const signature = await router.runApprovalCurrent(
         item.id,
         () => keyring.signMessage(item.payload),
@@ -1894,7 +1916,28 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       approve.disabled = true;
       return;
     }
+    const reviewPayload = JSON.stringify(item.payload);
+    let acknowledgement = null;
+    if (needsScriptReview(review)) {
+      const label = document.createElement('label');
+      label.className = 'review-ack';
+      acknowledgement = document.createElement('input');
+      acknowledgement.type = 'checkbox';
+      label.append(acknowledgement, 'I checked the destination and understand this output may lock funds under rules the wallet cannot verify.');
+      box.append(label);
+      approve.disabled = true;
+      acknowledgement.onchange = () => { approve.disabled = !acknowledgement.checked; };
+    }
+    approve.textContent = 'Sign transaction';
     approve.onclick = () => run(approve, async () => {
+      if (acknowledgement && !acknowledgement.checked) throw new Error('Review the custom output before signing.');
+      if (acknowledgement) acknowledgement.disabled = true;
+      assertReviewedSigner(state, await keyring.getState());
+      if (JSON.stringify(item.payload) !== reviewPayload) {
+        const error = new Error('The request changed. Decline and review a new request.');
+        error.reviewExpired = true;
+        throw error;
+      }
       const { signedJson } = await router.runApprovalCurrent(
         item.id,
         () => keyring.signPskt(item.payload),
@@ -1911,6 +1954,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     if (eventPollRunning) return;
     eventPollRunning = true;
     try { await emitAccountChangesForPeers({ peers, keyring, isGone }); }
+    catch { /* A suspended tab may lose the channel. The next interval rechecks the account. */ }
     finally { eventPollRunning = false; }
   }, 3000);
 

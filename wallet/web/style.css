@@ -3940,3 +3940,44 @@ img, svg, canvas { max-width: 100%; }
   .wallet-toolbar .wallet-switch::before, .wallet-toolbar .wallet-switch .wallet-switch-avatar { display: none !important; }
   .wallet-toolbar .brand-logo { max-width: 84px; }
 }
+
+/* Signing and recovery share the same type scale and focus treatment. */
+:root { --review-ink: #e9f4f3; --review-muted: #b4bfcb; --review-line: #283535; }
+.setup .form-intro p, .setup .field-help, .setup .setup-steps, .setup label,
+.dapp-request .review-source { color: var(--review-muted); }
+.setup input::placeholder { color: #909ba9; opacity: 1; }
+.setup input:focus-visible, .setup button:focus-visible,
+.dapp-request :is(button,input,summary,a):focus-visible {
+  outline: 2px solid var(--kaspa-green) !important; outline-offset: 3px !important;
+}
+.review-account {
+  display: flex; align-items: center; justify-content: space-between; gap: .5rem;
+  padding: .8rem 0; border-bottom: 1px solid var(--review-line);
+  flex-wrap: wrap; font-size: .8125rem; color: var(--review-ink);
+}
+.review-account strong { text-transform: capitalize; color: var(--kaspa-green); }
+.review-account code { font: .78rem var(--font-mono); overflow-wrap: anywhere; }
+.review-ack {
+  display: flex; flex-direction: row; align-items: flex-start; gap: .75rem; cursor: pointer;
+  padding: .875rem; border-radius: var(--radius-sm); border: 1px solid #795731;
+  background: #281e14; color: #ffe2af; font-size: .92rem; line-height: 1.5;
+}
+.review-ack input[type="checkbox"] {
+  flex: none; width: 22px; height: 22px; margin: 0; min-height: 0; accent-color: var(--kaspa-green);
+}
+.dapp-request .req-detail { overscroll-behavior: contain; scroll-padding-block: 1rem; }
+.dapp-request .req-actions button { min-width: 0; overflow-wrap: anywhere; line-height: 1.25; }
+@media (max-width: 520px) {
+  .setup :is(input,textarea,select) { font-size: 16px; }
+  .setup .setup-tabs button { min-height: var(--tap); }
+  .dapp-request .approval-sheet { padding-inline: clamp(12px,4vw,20px); }
+  .dapp-request .req-actions { grid-template-columns: minmax(0,.8fr) minmax(0,1.3fr); }
+  .dapp-request .req-actions button { font-size: .925rem; padding-inline: 8px; }
+}
+@media (max-height: 540px) {
+  .dapp-request .approval-sheet { overflow-y: auto; overscroll-behavior: contain; }
+  .dapp-request .approval-sheet > .req-detail { overflow: visible; flex: none; }
+  .dapp-request .approval-sheet > .req-actions {
+    position: sticky !important; bottom: 0; background: var(--surface-2); z-index: 3;
+  }
+}

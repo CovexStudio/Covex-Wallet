@@ -191,3 +191,11 @@ An origin that is not approved sees nothing. An empty allowlist refuses every or
 Run the wallet tests and builds from the matching Covex frontend as described above. With both repositories checked out next to each other on main, run `node scripts/check-wallet-parity.mjs` there before publishing. The command compares tracked runtime files, including the hosted transport and extension. Wallet-specific test adapters may differ.
 
 A hosted review must remain in a top-level wallet context. When the opener is detached the wallet returns the result through the validated origin and nonce. The site checks the request ID, deadline and route before accepting it. Mempool hints are short-lived and only recorded on a matching relay response. Unknown submission outcomes must be reconciled before another payment.
+
+### Signing and submission checks
+
+Review the selected account, network, recipient locks, values and fee. Locking the wallet or changing accounts invalidates the displayed approval. If the wallet cannot interpret a script, inspect its details before acknowledging the risk. An acknowledgment alone never authorizes signing.
+
+The wallet computes the transaction ID from the submitted snapshot. It only records a pending output on a matching acceptance. An uncertain reply reserves the inputs temporarily. Check wallet history before taking another action. This protection is local to the browser origin and cannot coordinate other devices.
+
+From the matching Covex frontend, run `npm run build:webwallet` and `node scripts/check-wallet-review.mjs chromium firefox webkit` with Playwright installed. The harness replaces the keyring with an isolated fixture and tests account changes, locking, rejection and explicit approval at desktop and mobile sizes.

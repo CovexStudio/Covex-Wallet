@@ -11,11 +11,13 @@ import {
 
 // the public indexer drops `payload`, so a note transaction must only go to the
 // Covex relay. Plain transactions keep the existing order exactly.
+// Independent test payments must not reuse a reserved input.
+let nextCoin = 0;
 const tx = (payload) => ({
   transaction: {
     version: 0,
     inputs: [{
-      previousOutpoint: { transactionId: 'ab'.repeat(32), index: 0 },
+      previousOutpoint: { transactionId: 'ab'.repeat(32), index: nextCoin++ },
       signatureScript: '41' + '00'.repeat(65),
       sequence: 0,
       sigOpCount: 1,

@@ -13,17 +13,9 @@
 // no same-origin API at all, so it starts at the public path. Callers may pin the list with
 // `opts.endpoints` or the site base with `opts.apiBase`.
 //
-// WHEN THE NEXT ENDPOINT IS TRIED, PRECISELY. Only when the previous one gave no verdict: the
-// request never got an answer, or the site's API answered that it could not relay (404/405 on a
-// host without the API, 429, 503 "node down", any other 5xx). Two answers are FINAL and stop the
-// walk: a 400 (the node refused this exact transaction, in its own words: fee shortfall, bad
-// signature, orphan; any node would say the same) and a 504 (the site's node took the
-// transaction but never answered, so it MAY be in the mempool; submitting it elsewhere would
-// spend the same coins twice or produce a misleading "already known" rejection). From the public
-// path a non-2xx is a final verdict only when every earlier endpoint definitely did not
-// accept the transaction. Once any earlier POST loses a trustworthy verdict, every later
-// rejection remains UNKNOWN because it may merely be rejecting an already accepted replay.
-//
+// A missing relay (404/405) or explicit pre-submit disconnect allows fallback.
+// If a POST may have reached the node, stop immediately. Neither a transport
+// error nor an ambiguous HTTP response authorizes a second submission.
 // MAINNET ONLY (plan rule: the wallet refuses to operate on a testnet network id rather
 // than guessing). There is no testnet arm to fall through to.
 //
@@ -136,6 +128,11 @@ const u64le = (value) => {
 const bytesToHex = (bytes) => Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 
 function boundedInteger(value, field, max) {
+  if ((typeof value === 'number' && !Number.isSafeInteger(value)) ||
+      !['bigint', 'number', 'string'].includes(typeof value) ||
+      (typeof value === 'string' && !/^[0-9]+$/.test(value))) {
+    throw new Error(`${field} must be an exact unsigned integer.`);
+  }
   let parsed;
   try { parsed = BigInt(value); } catch { throw new Error(`${field} must be an integer.`); }
   if (parsed < 0n || parsed > max) throw new Error(`${field} is outside its consensus range.`);
@@ -341,6 +338,8 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
   if (!restTransaction || typeof restTransaction !== 'object' || !restTransaction.transaction) {
     throw new Error('Nothing to broadcast: expected the signed restTransaction object.');
   }
+  // The checked id, payload, network POST and pending output hints must refer to the same snapshot.
+  restTransaction = JSON.parse(JSON.stringify(restTransaction));
   const localTxid = transactionIdFor(restTransaction);
   const doFetch = opts.fetchImpl ?? fetch;
   const withPayload = carriesPayload(restTransaction);
@@ -352,8 +351,13 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
       : 'No broadcast endpoint is configured. Nothing was submitted.');
   }
   if (opts.signal?.aborted) throw opts.signal.reason || new DOMException('The broadcast was cancelled before submission.', 'AbortError');
+  return pendingChain.submit(localTxid, restTransaction.transaction, () =>
+    relay(restTransaction, localTxid, opts, doFetch, withPayload, endpoints, timeoutMs));
+}
+
+async function relay(restTransaction, localTxid, opts, doFetch, withPayload, endpoints, timeoutMs) {
+  if (opts.signal?.aborted) throw opts.signal.reason || new DOMException('Submission cancelled.', 'AbortError');
   let lastErr = null;
-  let priorAttemptMayHaveBeenAccepted = false;
   for (let i = 0; i < endpoints.length; i += 1) {
     const url = endpoints[i];
     const isPublic = url === PUBLIC_REST_BROADCAST_URL;
@@ -378,19 +382,7 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
       if (e?.broadcastResponseReadFailed) {
         throw unknownOutcomeError('The node response ended before its verdict could be read.', localTxid, e);
       }
-      lastErr = e;
-      // A POST can reach the node and lose only its response. Retrying the exact signed tx at
-      // the next endpoint is idempotent, but a later rejection cannot disprove acceptance here.
-      priorAttemptMayHaveBeenAccepted = true;
-      if (!isLast) console.warn(`[broadcast] ${url} unreachable (${e?.message || 'network error'}); trying the next endpoint`);
-      if (isLast) {
-        throw unknownOutcomeError(
-          `No broadcast endpoint returned a verdict (${e?.message || 'network error'}).`,
-          localTxid,
-          e,
-        );
-      }
-      continue;
+      throw unknownOutcomeError('The endpoint lost its response after the submission began.', localTxid, e);
     }
     if (!res.ok) {
       const words = bodyText.slice(0, 500);
@@ -401,12 +393,6 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
         && res.status >= 400 && res.status < 500
         && res.status !== 408 && res.status !== 429;
       if (res.status === 400 || publicClientVerdict) {
-        if (priorAttemptMayHaveBeenAccepted) {
-          throw unknownOutcomeError(
-            `A previous endpoint lost its response, and this endpoint rejected the replay (HTTP ${res.status}): ${words}`,
-            localTxid,
-          );
-        }
         // Surface the node's own rejection verbatim: it names the real reason (fee too low,
         // orphan, bad signature) and inventing a friendlier story would hide it.
         // Someone else's transaction took the same coin first: the node refused this one whole, so
@@ -419,16 +405,16 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
         }
         throw finalError(`The node rejected the transaction (HTTP ${res.status}): ${words}`);
       }
-      // The site could not relay (no API here, rate limited, node down): no verdict, walk on.
-      lastErr = new Error(`${url} could not relay the transaction (HTTP ${res.status}): ${words}`);
-      // A relay can submit successfully and then fail while producing its own response.
-      // 5xx, request-timeout, and rate-limit answers therefore do not prove rejection.
-      // Replaying this exact signed body is safe, but no later rejection can turn the
-      // first attempt into a definite failure.
-      if (res.status >= 500 || res.status === 408 || res.status === 429) {
-        priorAttemptMayHaveBeenAccepted = true;
+      let relay;
+      try { relay = JSON.parse(bodyText); } catch { /* a reverse proxy may return HTML */ }
+      const unavailable = !isPublic && (res.status === 404 || res.status === 405 ||
+        (res.status === 503 && (relay?.submitted === false ||
+          /^the node is not connected( |$)/i.test(String(relay?.error || '')))));
+      if (!unavailable) {
+        throw unknownOutcomeError(`The endpoint returned HTTP ${res.status} without a reliable verdict.`, localTxid);
       }
-      if (!isLast) console.warn(`[broadcast] ${url} could not relay (HTTP ${res.status}); trying the next endpoint`);
+      lastErr = new Error(`The relay was unavailable (HTTP ${res.status}).`);
+      if (!isLast) console.warn(`[broadcast] could not relay (HTTP ${res.status}); trying the next endpoint`);
       continue;
     }
     let parsed;
@@ -438,6 +424,10 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
       throw unknownOutcomeError('The node answered but not with JSON.', localTxid);
     }
     const txid = parsed?.transactionId ?? parsed?.tx_id;
+    if (parsed?.success === false || parsed?.accepted === false || parsed?.submitted === false || parsed?.error ||
+        [parsed?.tx_id, parsed?.transaction_id].some(value => value != null && String(value).toLowerCase() !== localTxid)) {
+      throw unknownOutcomeError('The node returned inconsistent submission details.', localTxid);
+    }
     if (typeof txid !== 'string' || !TXID_RE.test(txid.toLowerCase())) {
       throw unknownOutcomeError('The node accepted but returned no readable transaction id.', localTxid);
     }
@@ -447,11 +437,9 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
         localTxid,
       );
     }
-    // Bookkeeping must never turn an accepted payment into a retry.
-    try { pendingChain.accepted(localTxid, restTransaction.transaction); } catch { /* use chain reads */ }
     return localTxid;
   }
-  if (withPayload && !priorAttemptMayHaveBeenAccepted) {
+  if (withPayload) {
     // Every relay answered that it could not take it (404, 405, 4xx): nothing reached a node.
     throw finalError(`The Covex relay could not take this transaction with a note. Nothing was submitted.${lastErr ? ` (${lastErr.message})` : ''}`);
   }

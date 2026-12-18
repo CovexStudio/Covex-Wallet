@@ -1,5 +1,5 @@
 import { it, expect, vi } from 'vitest';
-import { createHostedWalletConnection, URL_RESULT_PREFIX } from '../hostedProvider.js';
+import { createHostedWalletConnection, consumeUrlReturn, urlPayloadKey, URL_PENDING_PREFIX, URL_RESULT_PREFIX } from '../hostedProvider.js';
 import { makeUrlResponse, readUrlRequest, parseUrlReturnHash, NONCE_PARAM, RETURN_PARAM } from '../returnUrl.js';
 import { createRequestFlow } from '../../../../../wallet/web/requestMode.js';
 
@@ -62,4 +62,26 @@ it('bounds a lost mobile request, even with no visible popup', async () => {
     await vi.advanceTimersByTimeAsync(2100);
     await assertion;
   } finally { vi.useRealTimers(); }
+});
+
+it('keeps signing content out of the replay key and rejects ambiguous serialization', () => {
+  const marker = 'private-fixture-body';
+  const key = urlPayloadKey('sign', { marker });
+  expect(key).toMatch(/^[a-f0-9]{64}$/);
+  expect(key).not.toContain(marker);
+  expect(urlPayloadKey('sign', { marker: marker + 'x' })).not.toBe(key);
+  expect(() => urlPayloadKey('sign', { value: 1n })).toThrow();
+});
+
+it('does not throw when browser policy blocks access to storage properties', async () => {
+  const { host, conn, response, promise, storage } = setup();
+  const { buildUrlReturnTarget } = await import('../returnUrl.js');
+  const pending = storage.getItem(URL_PENDING_PREFIX + response.nonce);
+  expect(pending).not.toContain('txJsonString');
+  Object.defineProperty(host, 'localStorage', { get() { throw new Error('denied'); } });
+  Object.defineProperty(host, 'sessionStorage', { get() { throw new Error('denied'); } });
+  host.location = new URL(buildUrlReturnTarget(host.location.href, response));
+  expect(consumeUrlReturn(host)).toBeNull();
+  conn.cancelSigning();
+  await expect(promise).rejects.toMatchObject({ cancelled: true });
 });
