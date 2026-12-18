@@ -24,6 +24,7 @@ import {
   makeHostedEvent,
   makeHostedResponse,
   makeReady,
+  randomRequestId,
   normalizeOrigin,
 } from '../../frontend/src/wallet/hosted/protocol.js';
 import { PAGE_MESSAGES, PROVIDER_EVENTS } from '../../frontend/src/wallet/ext/messages.js';
@@ -319,6 +320,72 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     try { return !win || win.closed; } catch { return true; }
   }
 
+  // The pending card lives here, never in the address, storage or a worker.
+  // Only the original WindowProxy can resume it or confirm it is still wanted.
+  const reviews = new Map();
+  const interruption = 'The original review is no longer active. Return to the app and review again.';
+  function reviewFor(msg, from, origin, reply) {
+    const { digest, deadline, account, network } = msg.review;
+    if (!from || reviews.size >= 8 || reviews.has(msg.id) || !/^[0-9a-f]{64}$/.test(digest)
+        || !Number.isSafeInteger(deadline) || Date.now() >= deadline || network !== 'mainnet'
+        || (account !== null && typeof account !== 'string')) throw new Error(interruption);
+    const review = {
+      from, origin, digest, deadline, account,
+      cancel() {
+        review.cancelled = true;
+        review.finish?.(false);
+        review.dismiss?.(interruption);
+      },
+      // This is a liveness check AFTER a real click. A reply cannot start signing.
+      async confirm() {
+        const challenge = randomRequestId();
+        await new Promise((resolve, reject) => {
+          const until = Math.min(deadline, Date.now() + 8000);
+          const timer = setTimeout(() => review.finish?.(false), Math.max(0, until - Date.now()));
+          review.challenge = challenge;
+          review.finish = ok => {
+            clearTimeout(timer);
+            review.finish = null;
+            if (ok && !review.cancelled && Date.now() < until) resolve();
+            else reject(new Error(interruption));
+          };
+          reply(makeHostedEvent('covexReview', { id: msg.id, challenge }));
+        });
+        const state = await keyring.getState();
+        if (state.locked || state.network !== network || !state.address ||
+            (account && state.address !== account) || isGone(from)) throw new Error(interruption);
+      },
+    };
+    reviews.set(msg.id, review);
+    // Browsers can forget the popup name on reload. Send only a wake-up to
+    // the original page handle. Never send the payload or an approval.
+    review.wake = setInterval(() => {
+      if (Date.now() >= deadline || isGone(from)) {
+        clearInterval(review.wake);
+        review.cancel();
+      } else reply(makeHostedEvent('covexReviewWaiting', { id: msg.id }));
+    }, 750);
+    return review;
+  }
+
+  function reviewControl(control, from, origin, reply) {
+    const { id, digest, action, challenge } = control;
+    const review = reviews.get(id);
+    if (!review || review.from !== from || review.origin !== origin || review.digest !== digest) {
+      if (typeof id === 'string' && (action === 'resume' || action === 'status')) {
+        reply(makeHostedError(id, new Error(interruption)));
+      }
+      return;
+    }
+    if (action === 'cancel' || Date.now() >= review.deadline) review.cancel();
+    if (action === 'confirm' && challenge && challenge === review.challenge) review.finish?.(true);
+  }
+
+  const checkClock = () => router.expirePending();
+  window.addEventListener('focus', checkClock);
+  window.addEventListener('pageshow', checkClock);
+  document.addEventListener('visibilitychange', checkClock);
+
   // ── inbound ────────────────────────────────────────────────────────────────
   window.addEventListener('message', async (ev) => {
     // THE GATE: the browser-reported origin must be one this wallet serves. ev.origin is set by
@@ -343,8 +410,12 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
 
     if (!contextError) requestFlow.noteActivity();
     if (msg.kind === HOSTED_KINDS.HELLO) {
+      if (!contextError && msg.control) {
+        reviewControl(msg.control, from, origin, replyTo);
+        return;
+      }
       if (!contextError) showBar(origin);
-      replyTo(makeReady());
+      replyTo({ ...makeReady(), reviewVersion: 1 });
       return;
     }
     if (msg.kind !== HOSTED_KINDS.REQUEST) return;
@@ -358,8 +429,12 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     // A payment or signature asked for in the connect popup keeps it open until it is answered.
     const followUp = requestFlow.active && requestFlow.mode === 'popup'
       && msg.type !== PAGE_MESSAGES.REQUEST_ACCOUNTS && requestFlow.holdOpen();
+    let review;
     try {
-      const result = await router.handleRequest(msg.type, msg.payload, origin);
+      if (msg.review && (msg.type === PAGE_MESSAGES.SIGN_PSKT || msg.type === PAGE_MESSAGES.SIGN_MESSAGE)) {
+        review = reviewFor(msg, from, origin, replyTo);
+      }
+      const result = await router.handleRequest(msg.type, msg.payload, origin, { review });
       replyTo(makeHostedResponse(msg.id, result));
       if (endsConnectTrip) {
         const first = Array.isArray(result) ? result[0] : null;
@@ -369,6 +444,11 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       replyTo(makeHostedError(msg.id, e));
       if (endsConnectTrip) requestFlow.finish({ status: 'no' });
     } finally {
+      if (review) {
+        clearInterval(review.wake);
+        review.finish?.(false);
+        reviews.delete(msg.id);
+      }
       if (followUp) requestFlow.followUpDone({ pending: router.pendingCount ? router.pendingCount() : 0 });
     }
   });

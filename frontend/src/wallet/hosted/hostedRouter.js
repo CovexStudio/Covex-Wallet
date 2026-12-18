@@ -159,6 +159,30 @@ export function createHostedRouter(cfg) {
     return reason instanceof Error ? reason : new Error(String(reason));
   }
 
+  // Mobile browsers can stop every timer while hidden. Test the absolute clock at
+  // each boundary, including after waiting for the vault or the origin lock.
+  function expire(item, reason = 'The request timed out waiting for approval in Covex Wallet.') {
+    if (pending.get(item.id) !== item || item.confirmationStarted) return;
+    clearTimeout(item.timer);
+    pending.delete(item.id);
+    item.reject(pendingRejection(item, reason));
+    onPendingChange();
+  }
+
+  function expirePending() {
+    const time = now();
+    for (const item of [...pending.values()]) {
+      if (time < item.createdAt || time >= item.deadline) expire(item);
+    }
+  }
+
+  function requireCurrent(id) {
+    expirePending();
+    const item = pending.get(id);
+    if (!item) throw new Error(`No pending request ${id}.`);
+    return item;
+  }
+
   function parkForApproval(
     kind,
     origin,
@@ -167,7 +191,10 @@ export function createHostedRouter(cfg) {
     connectionSnapshot = null,
     authorizationSnapshot = null,
     via = 'message',
+    review = null,
   ) {
+    expirePending();
+    if (review?.cancelled) throw new Error('Review cancelled.');
     for (const p of pending.values()) {
       if (p.origin === origin && p.kind === kind) {
         throw new Error('This page already has the same request waiting in Covex Wallet. Answer it there first.');
@@ -178,19 +205,17 @@ export function createHostedRouter(cfg) {
     }
     const id = `hosted-${nextId++}`;
     return new Promise((resolve, reject) => {
-      const timer = setTimeout(() => {
-        pending.delete(id);
-        onPendingChange();
-        reject(pendingRejection(
-          pendingItem,
-          'The request timed out waiting for approval in Covex Wallet.',
-        ));
-      }, kind === HOSTED_APPROVAL_KINDS.CONNECT ? connectApprovalTimeoutMs : approvalTimeoutMs);
+      const createdAt = now();
+      const budget = kind === HOSTED_APPROVAL_KINDS.CONNECT ? connectApprovalTimeoutMs : approvalTimeoutMs;
+      const deadline = Math.min(createdAt + budget, review?.deadline ?? Infinity);
+      if (deadline <= createdAt) throw new Error('The review has expired. Start a new request.');
       const pendingItem = {
         id, kind, origin, payload, boundAccount, connectionSnapshot, authorizationSnapshot,
         via: via === 'link' ? 'link' : 'message',
-        resolve, reject, createdAt: now(), timer,
+        resolve, reject, createdAt, deadline, review,
       };
+      pendingItem.timer = setTimeout(() => expire(pendingItem), deadline - createdAt);
+      if (review) review.dismiss = (reason) => expire(pendingItem, reason);
       pending.set(id, pendingItem);
       onPendingChange();
     });
@@ -200,17 +225,35 @@ export function createHostedRouter(cfg) {
    *  request belongs to the account that was active when it entered the queue. Replacement
    *  clears connections, and an account mismatch always requires a new connection approval. */
   async function runApprovalBoundary(id, action, markSignatureStarted) {
-    const item = pending.get(id);
-    if (!item) throw new Error(`No pending request ${id}.`);
+    const item = requireCurrent(id);
     if (item.kind === HOSTED_APPROVAL_KINDS.CONNECT) return action(null);
+    if (item.review && markSignatureStarted) {
+      if (item.checking || item.signatureStarted) throw new Error('This review is already being processed.');
+      item.checking = true;
+      try {
+        await item.review.confirm();
+      } catch (error) {
+        expire(item, error);
+        throw error;
+      } finally { item.checking = false; }
+    }
+    const beforeKeyUse = (account) => {
+      requireCurrent(id);
+      if (item.review?.account && item.review.account !== account) {
+        const error = new Error('The reviewed account changed. Reconnect and review again.');
+        expire(item, error);
+        throw error;
+      }
+      if (markSignatureStarted && item.review && item.signatureStarted) throw new Error('Signature already requested.');
+    };
     return withOriginAuthorization(item.origin, async () => {
-      if (pending.get(id) !== item) throw new Error(`No pending request ${id}.`);
+      requireCurrent(id);
       const signing = item.kind === HOSTED_APPROVAL_KINDS.SIGN_PSKT
         || item.kind === HOSTED_APPROVAL_KINDS.SIGN_MESSAGE;
       if (typeof keyring.withConnectedAccount === 'function') {
         const expectedBinding = item.authorizationSnapshot || item.boundAccount;
         return keyring.withConnectedAccount(item.origin, expectedBinding, async (account) => {
-          if (pending.get(id) !== item) throw new Error(`No pending request ${id}.`);
+          beforeKeyUse(account);
           if (!item.boundAccount) item.boundAccount = account;
           if (signing && markSignatureStarted) item.signatureStarted = true;
           return action(account);
@@ -228,7 +271,7 @@ export function createHostedRouter(cfg) {
       if (!currentAccount || (boundAccount && currentAccount !== boundAccount)) {
         throw new Error('The active wallet account changed while the request was waiting. Decline it, reconnect the page, and request the action again.');
       }
-      if (pending.get(id) !== item) throw new Error(`No pending request ${id}.`);
+      beforeKeyUse(accounts[0]);
       if (!item.boundAccount) item.boundAccount = accounts[0];
       if (signing && markSignatureStarted) item.signatureStarted = true;
       return action(accounts[0]);
@@ -246,8 +289,7 @@ export function createHostedRouter(cfg) {
   /** The approval UI settles a parked request. Approving a CONNECT is the ONE path that mints
    *  a connection, and it does so through the keyring, never by writing state here. */
   async function settleApproval(id, approved, result) {
-    const item = pending.get(id);
-    if (!item) throw new Error(`No pending request ${id}.`);
+    const item = requireCurrent(id);
     if (!approved) {
       clearTimeout(item.timer);
       pending.delete(id);
@@ -258,7 +300,7 @@ export function createHostedRouter(cfg) {
     if (item.kind === HOSTED_APPROVAL_KINDS.CONNECT) {
       return withOriginAuthorization(item.origin, async () => {
         try {
-          if (pending.get(id) !== item) throw new Error(`No pending request ${id}.`);
+          requireCurrent(id);
           await keyring.approveConnection(item.origin, item.connectionSnapshot);
           const accounts = await keyring.accountsFor(item.origin);
           if (accounts.length === 0) throw new Error('The approved wallet account is unavailable. Reconnect and try again.');
@@ -283,7 +325,7 @@ export function createHostedRouter(cfg) {
       // and delivery. This also guarantees a failed final check cannot strand a confirmed SEND
       // after beginSendApproval has intentionally removed its ordinary timeout.
       return await runApprovalBoundary(id, () => {
-        if (pending.get(id) !== item) throw new Error(`No pending request ${id}.`);
+        requireCurrent(id);
         clearTimeout(item.timer);
         pending.delete(id);
         onPendingChange();
@@ -306,8 +348,7 @@ export function createHostedRouter(cfg) {
    *  journaling, or POST and falsely tell the site it is safe to retry. The site transport has
    *  its own request bound and reports an unresolved posted SEND as UNKNOWN. */
   function beginSendApproval(id) {
-    const item = pending.get(id);
-    if (!item) throw new Error(`No pending request ${id}.`);
+    const item = requireCurrent(id);
     if (item.kind !== HOSTED_APPROVAL_KINDS.SEND) {
       throw new Error('Only a payment request can enter send confirmation.');
     }
@@ -508,6 +549,7 @@ export function createHostedRouter(cfg) {
           null,
           authorizationSnapshot,
           via,
+          meta?.review,
         );
       }
 
@@ -535,7 +577,7 @@ export function createHostedRouter(cfg) {
         return parkForApproval(HOSTED_APPROVAL_KINDS.SIGN_PSKT, origin, {
           txJsonString: p.txJsonString,
           options: p.options && typeof p.options === 'object' ? p.options : {},
-        }, accounts[0] || authorizationSnapshot?.accountFingerprint || null, null, authorizationSnapshot, via);
+        }, accounts[0] || authorizationSnapshot?.accountFingerprint || null, null, authorizationSnapshot, via, meta?.review);
       }
 
       case PAGE_MESSAGES.SEND_KASPA:
@@ -569,7 +611,7 @@ export function createHostedRouter(cfg) {
   }
 
   return {
-    handleRequest, pendingList, assertApprovalCurrent, runApprovalCurrent,
+    handleRequest, pendingList, expirePending, assertApprovalCurrent, runApprovalCurrent,
     beginSendApproval, settleApproval, rejectApproval, cancelAll,
     pendingCount: () => pending.size,
   };

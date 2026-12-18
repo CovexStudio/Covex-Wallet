@@ -271,6 +271,10 @@ export function createHostedWalletConnection(cfg) {
   let overlayEl = null;
   let readyPromise = null; // in-flight handshake, shared by concurrent callers
   let cancelHandshake = null;
+  let handshakeDeadline = 0;
+  let reviewSupported = false;
+  let awaitingGesture = null;
+  let resuming = null;
   let priorBodyOverflow = null;
   let priorFocusedElement = null;
   let closeButtonEl = null;
@@ -307,10 +311,11 @@ export function createHostedWalletConnection(cfg) {
     const next = v || null;
     if (next === sessionAddress) return;
     sessionAddress = next;
+    reconcile();
     provider._emit(PROVIDER_EVENTS.ACCOUNTS_CHANGED, next ? [next] : []);
   };
   host.addEventListener('storage', (event) => {
-    if (event?.key !== STORE_KEY) return;
+    if (!event || (event.key !== STORE_KEY && event.key !== null)) return;
     if (event.storageArea && store && event.storageArea !== store) return;
     syncSessionAddress(typeof event.newValue === 'string' ? event.newValue : null);
   });
@@ -575,10 +580,21 @@ export function createHostedWalletConnection(cfg) {
 
   function cancelFromPrompt() {
     if (urlCancel) { urlCancel(); return; }
+    if (awaitingGesture) { awaitingGesture.cancel(); return; }
+    if (resuming) { resuming.finish(null); return; }
     const type = promptType;
     if (type === 'PREPARE') prepareCancelledAt = Date.now();
     hideApprovalPrompt();
-    for (const [id, slot] of [...inflight.entries()]) settle(id, 'reject', cancelledError(slot.type || type));
+    const scoped = [...inflight.values()].some(slot => slot.review);
+    for (const [id, slot] of [...inflight.entries()]) {
+      if (scoped && !slot.review) continue;
+      settle(id, 'reject', slot.posted && isSendType(slot.type) ? sendOutcomeUnknownError() : cancelledError(slot.type || type));
+    }
+    // A named wallet may also be reviewing a request from a different tab.
+    if (scoped) {
+      try { host.dispatchEvent(new CustomEvent('covex:wallet-request-cancelled', { detail: { type } })); } catch { /* no CustomEvent */ }
+      return;
+    }
     if (cancelHandshake) cancelHandshake(cancelledError(type).message);
     readyPromise = null;
     if (alive()) {
@@ -799,6 +815,11 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     if (!slot) return;
     clearTimeout(slot.timer);
     inflight.delete(id);
+    if (slot.review) {
+      if (how !== 'resolve') control(slot, 'cancel');
+      const marker = savedReview();
+      if (marker?.id === id) sessionStore.del(REVIEW_KEY);
+    }
     if (how === 'resolve') slot.resolve(arg);
     else slot.reject(arg);
   }
@@ -820,21 +841,40 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   // this page use postMessage for their own reasons - it is simply not ours.
   host.addEventListener('message', (ev) => {
     if (normalizeOrigin(ev.origin) !== walletOrigin) return;
-    if (!walletWindow || ev.source !== walletWindow) return;
     const msg = ev.data;
     if (hostedEnvelopeDefect(msg)) return;
+    if (msg.kind === HOSTED_KINDS.EVENT && msg.event === 'covexReviewWaiting') {
+      // Only a live, locally requested resume may acquire a handle. The id
+      // is tab-local and the wallet independently checks the original sender.
+      if (resuming && ev.source && msg.payload?.id === resuming.id) resuming.finish(ev.source);
+      return;
+    }
+    if (!walletWindow || ev.source !== walletWindow) return;
 
     if (msg.kind === HOSTED_KINDS.RESPONSE) {
+      const slot = inflight.get(msg.id);
+      if (!slot || !current(slot)) return;
       if (msg.ok) settle(msg.id, 'resolve', msg.result);
       else settle(msg.id, 'reject', errorFromHostedResponse(msg));
       return;
     }
     if (msg.kind === HOSTED_KINDS.EVENT) {
+      if (msg.event === 'covexReview') {
+        const slot = inflight.get(msg.payload?.id);
+        if (slot?.review && current(slot) && typeof msg.payload.challenge === 'string') {
+          control(slot, 'confirm', msg.payload.challenge);
+        }
+        return;
+      }
+      if (msg.event === PROVIDER_EVENTS.NETWORK_CHANGED && msg.payload !== 'mainnet') {
+        for (const [id, slot] of inflight) if (slot.review) settle(id, 'reject', new Error('Network changed. Reconnect and review again.'));
+      }
       // Keep the cached address honest when the wallet says the account changed or it locked,
       // so a later silent getAccounts() cannot answer with an account the wallet has dropped.
       if (msg.event === PROVIDER_EVENTS.ACCOUNTS_CHANGED) {
         const list = Array.isArray(msg.payload) ? msg.payload : [];
         setSessionAddress(list.length > 0 ? list[0] : null);
+        reconcile();
       }
       provider._emit(msg.event, msg.payload);
     }
@@ -1020,6 +1060,8 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   /** Poll HELLO until the wallet answers READY. Resolves once per opened window. */
   function handshake() {
     if (readyPromise) return readyPromise;
+    reviewSupported = false;
+    handshakeDeadline = Date.now() + handshakeTimeoutMs;
     readyPromise = new Promise((resolve, reject) => {
       let timer = null;
       let poll = null;
@@ -1038,6 +1080,8 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
         if (normalizeOrigin(ev.origin) !== walletOrigin) return;
         if (!walletWindow || ev.source !== walletWindow) return;
         if (hostedEnvelopeDefect(ev.data, { kind: HOSTED_KINDS.READY })) return;
+        if (Date.now() >= handshakeDeadline) { cancelHandshake?.('Wallet handshake timed out. Connect again.'); return; }
+        reviewSupported = ev.data.reviewVersion === 1;
         stop();
         resolve(true);
       };
@@ -1049,7 +1093,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
           reject(new Error(NO_WINDOW_MESSAGE));
           return;
         }
-        walletWindow.postMessage(makeHello(), walletOrigin);
+        try { walletWindow.postMessage(makeHello(), walletOrigin); } catch { cancelHandshake?.(NO_WINDOW_MESSAGE); }
       };
       poll = setInterval(ping, HELLO_INTERVAL_MS);
       timer = setTimeout(() => {
@@ -1062,29 +1106,94 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     return readyPromise;
   }
 
-  /** Post one request into an already-open, already-handshaken window. */
-  function send(type, payload) {
+  // The only persistent marker is a request id, digest and deadline. It cannot
+  // approve anything. A reload must ask explicitly for exactly the same bytes,
+  // on the same route, account, wallet and network, before the original expiry.
+  const REVIEW_KEY = 'covex.review.v1';
+  function savedReview() {
+    try {
+      const marker = JSON.parse(sessionStore.get(REVIEW_KEY));
+      if (marker && /^covexh-[a-f0-9]{32}$/.test(marker.id) && Number.isSafeInteger(marker.deadline)
+          && Date.now() < marker.deadline && marker.deadline - Date.now() <= requestTimeoutMs) return marker;
+    } catch { /* denied storage cannot restore */ }
+    sessionStore.del(REVIEW_KEY);
+    return null;
+  }
+
+  function control(slot, action, challenge) {
+    try {
+      walletWindow?.postMessage({ ...makeHello(), control: {
+        id: slot.id, digest: slot.review.digest, action, challenge,
+      } }, walletOrigin);
+    } catch { /* the request still has a hard deadline */ }
+  }
+
+  function current(slot, timedOut = false) {
+    if (timedOut || Date.now() >= slot.deadline || Date.now() < slot.createdAt) {
+      settle(slot.id, 'reject', isSendType(slot.type) && slot.posted ? sendOutcomeUnknownError()
+        : SIGNING_TYPES.has(slot.type) && slot.posted ? signatureOutcomeUnknownError()
+          : new Error('Covex Wallet did not answer in time. Open it and try again.'));
+      return false;
+    }
+    if (slot.review && (slot.route !== host.location?.href || slot.review.account !== sessionAddress
+        || slot.review.network !== provider.network)) {
+      settle(slot.id, 'reject', new Error('The active page, account or network changed. Review again.'));
+      return false;
+    }
+    return true;
+  }
+
+  function reconcile() {
+    if (cancelHandshake && Date.now() >= handshakeDeadline) cancelHandshake('Wallet handshake timed out. Connect again.');
+    if (resuming && Date.now() >= resuming.deadline) resuming.finish(null);
+    if (awaitingGesture && Date.now() >= awaitingGesture.deadline) awaitingGesture.expire();
+    for (const slot of inflight.values()) {
+      if (current(slot) && slot.review && slot.posted && alive()) control(slot, 'status');
+    }
+    if (inflight.size && !alive()) rejectClosedWindow();
+  }
+  for (const name of ['focus', 'pageshow', 'popstate', 'hashchange']) host.addEventListener(name, reconcile);
+  host.document?.addEventListener?.('visibilitychange', reconcile);
+
+  function send(type, payload, expectedResume) {
     return new Promise((resolve, reject) => {
-      const id = randomRequestId();
+      const createdAt = Date.now();
+      let deadline = createdAt + (type === OPENING_TYPE ? connectRequestTimeoutMs : requestTimeoutMs);
+      let id = randomRequestId();
+      const route = host.location?.href;
+      if (expectedResume && (!reviewSupported || expectedResume !== savedReview()?.id)) {
+        throw new Error('Review expired or changed. Check the original wallet request before trying again.');
+      }
+      let review = null;
+      let resume = false;
+      if (SIGNING_TYPES.has(type) && reviewSupported) {
+        const account = sessionAddress;
+        const network = provider.network;
+        if (network !== 'mainnet') throw new Error('Connect to Kaspa mainnet and review again.');
+        const digest = urlPayloadKey(type, [route, walletOrigin, account, network, payload]);
+        const saved = savedReview();
+        if (expectedResume && saved?.digest !== digest) throw new Error('Request changed. Start a new review.');
+        if (saved && account && saved.digest === digest) {
+          id = saved.id;
+          deadline = saved.deadline;
+          resume = true;
+        }
+        review = { digest, deadline, account, network };
+        if (account) sessionStore.set(REVIEW_KEY, JSON.stringify({ id, digest, deadline }));
+      }
       const timer = setTimeout(() => {
         const slot = inflight.get(id);
-        if (!slot) return;
-        settle(
-          id,
-          'reject',
-          isSendType(type) && slot.posted
-            ? sendOutcomeUnknownError()
-            : SIGNING_TYPES.has(type) && slot.posted
-              ? signatureOutcomeUnknownError()
-              : new Error('Covex Wallet did not answer in time. Open it and try again.'),
-        );
-      }, type === OPENING_TYPE ? connectRequestTimeoutMs : requestTimeoutMs);
-      const slot = { resolve, reject, timer, type, posted: false };
+        if (slot) current(slot, true);
+      }, Math.max(0, deadline - createdAt));
+      const slot = { id, resolve, reject, timer, type, posted: false, route, createdAt, deadline, review };
       inflight.set(id, slot);
       try {
-        walletWindow.postMessage(makeHostedRequest(type, payload, id), walletOrigin);
-        // Once postMessage returns, the child may already have signed and started its network
-        // request. Closing the frame or timing out can no longer be reported as cancellation.
+        if (resume) control(slot, 'resume');
+        else {
+          const message = makeHostedRequest(type, payload, id);
+          if (review) message.review = review;
+          walletWindow.postMessage(message, walletOrigin);
+        }
         if (inflight.get(id) === slot) slot.posted = true;
       } catch (e) {
         settle(id, 'reject', e instanceof Error ? e : new Error(String(e)));
@@ -1095,7 +1204,9 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   // A closed window can never answer, so anything still waiting is resolved as an honest
   // failure instead of hanging until the request timeout. Cheap poll; no waiters, no work.
   const watchdog = setInterval(() => {
-    if (inflight.size > 0 && !alive()) rejectClosedWindow();
+    if (!inflight.size) return;
+    if (!alive()) { rejectClosedWindow(); return; }
+    for (const slot of inflight.values()) current(slot);
   }, 500);
   function rejectClosedWindow() {
     for (const [id, slot] of [...inflight.entries()]) {
@@ -1104,7 +1215,9 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   }
   if (watchdog && typeof watchdog === 'object' && typeof watchdog.unref === 'function') watchdog.unref();
 
-  const urlRequestsMode = cfg.urlRequests || 'auto';
+  // Legacy fragment handoff is opt-in only. Normal mobile and installed
+  // clients send the request to a top-level wallet over postMessage.
+  const urlRequestsMode = cfg.urlRequests || 'never';
   function wantsUrlRequest(type) {
     if (useIframe || !isUrlRequestType(type) || urlRequestsMode === 'never') return false;
     return urlRequestsMode === 'always' || hostedWalletUsesFullTab(host);
@@ -1247,6 +1360,50 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     });
   }
 
+  function recoverWindow(saved) {
+    return new Promise((resolve, reject) => {
+      const finish = source => {
+        if (resuming?.id !== saved.id) return;
+        clearTimeout(timer);
+        resuming = null;
+        if (source && Date.now() < saved.deadline) {
+          walletWindow = source;
+          readyPromise = null;
+          resolve();
+        } else {
+          sessionStore.del(REVIEW_KEY);
+          reject(new Error('The previous review is unavailable. Check the wallet, then start a new review.'));
+        }
+      };
+      const deadline = Math.min(saved.deadline, Date.now() + 3500);
+      const timer = setTimeout(() => finish(null), Math.max(0, deadline - Date.now()));
+      resuming = { id: saved.id, finish, deadline };
+    });
+  }
+
+  function waitForGesture(type) {
+    if (!host.document?.body || awaitingGesture) return Promise.reject(new Error(NO_WINDOW_MESSAGE));
+    showApprovalPrompt(type);
+    return new Promise((resolve, reject) => {
+      const deadline = Date.now() + handshakeTimeoutMs;
+      const finish = error => {
+        clearTimeout(timer);
+        awaitingGesture = null;
+        hideApprovalPrompt();
+        if (error) reject(error);
+        else resolve();
+      };
+      const expire = () => finish(new Error('Open Covex Wallet from a fresh click and retry.'));
+      const timer = setTimeout(expire, handshakeTimeoutMs);
+      awaitingGesture = { cancel: () => finish(cancelledError(type)), expire, deadline };
+      promptOpenOverride = () => {
+        if (Date.now() >= deadline) { expire(); return; }
+        if (adoptWindow(true)) finish();
+        else finish(new Error('Allow pop-ups to review this request in Covex Wallet.'));
+      };
+    });
+  }
+
   /** The transport providerShape.js consumes. */
   async function transportOnce(type, payload) {
     if (useIframe && SENSITIVE_TYPES.has(type)) {
@@ -1258,6 +1415,16 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       if (recent) throw cancelledError(type);
     }
     if (wantsUrlRequest(type)) return urlRequest(type, payload);
+    const route = host.location?.href;
+    const account = sessionAddress;
+    let expectedResume;
+    if (!alive() && SIGNING_TYPES.has(type) && account) {
+      const saved = savedReview();
+      if (saved && saved.digest === urlPayloadKey(type, [route, walletOrigin, account, provider.network, payload])) {
+        expectedResume = saved.id;
+        await recoverWindow(saved);
+      }
+    }
     const opening = type === OPENING_TYPE;
     const silentRead = SILENT_READ_TYPES.has(type);
     const disconnecting = type === DISCONNECT_TYPE;
@@ -1292,12 +1459,16 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
           || type === PAGE_MESSAGES.SIGN_MESSAGE;
         if (!adoptWindow(maySummon)) {
           if (!useIframe && isUrlRequestType(type) && urlRequestsMode !== 'never') return urlRequest(type, payload);
-          throw new Error(NO_WINDOW_MESSAGE);
+          if (!SIGNING_TYPES.has(type)) throw new Error(NO_WINDOW_MESSAGE);
+          await waitForGesture(type);
         }
       }
     }
     if (opening && redirecting) return pendingForRedirect();
     await handshake();
+    if (SIGNING_TYPES.has(type) && (route !== host.location?.href || account !== sessionAddress)) {
+      throw new Error('The page or wallet changed. Start a new review.');
+    }
     // A signing or send request needs eyes on the wallet window, which is usually BEHIND the
     // browser the user is working in. focus() from a holder of the handle is best-effort
     // (browsers may decline without a gesture) and harmless when declined.
@@ -1316,7 +1487,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     if (prompt) showApprovalPrompt(type);
     let result;
     try {
-      result = await send(type, payload);
+      result = await send(type, payload, expectedResume);
     } finally {
       if (prompt) hideApprovalPrompt();
     }
@@ -1366,7 +1537,13 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     try { host.focus(); } catch { /* best effort */ }
   }
 
+  let signing = false;
   function transport(type, payload) {
+    if (SIGNING_TYPES.has(type)) {
+      if (signing) return Promise.reject(new Error('A wallet review is already active. Finish or cancel it first.'));
+      signing = true;
+      return transportOnce(type, payload).finally(() => { signing = false; });
+    }
     if (type !== DISCONNECT_TYPE) return transportOnce(type, payload);
     if (disconnectPromise) return disconnectPromise;
     disconnectPromise = transportOnce(type, payload).finally(() => {
@@ -1392,6 +1569,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
      */
     openNow: (opts) => {
       const purpose = opts && opts.purpose;
+      if (!alive() && purpose !== 'connect' && sessionAddress && savedReview()) return true;
       let opened = false;
       if (!alive() && sessionAddress && purpose !== 'connect') opened = adoptWindow(true);
       if (!opened) opened = ensureWindow(purpose);
@@ -1409,6 +1587,8 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
      *  a positive revoke acknowledgement through provider.disconnect(). */
     close() {
       if (urlCancel) urlCancel();
+      awaitingGesture?.cancel();
+      resuming?.finish(null);
       hideApprovalPrompt();
       if (useIframe) {
         removeIframeOverlay();
@@ -1445,7 +1625,12 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     },
     isOpen: alive,
     cancelSigning() {
-      if (urlCancel || SIGNING_TYPES.has(promptType) || promptType === 'PREPARE') cancelFromPrompt();
+      resuming?.finish(null);
+      if (signing && cancelHandshake) cancelHandshake('Signing cancelled.');
+      if (!SIGNING_TYPES.has(promptType)) {
+        for (const slot of [...inflight.values()]) if (slot.review) settle(slot.id, 'reject', cancelledError(slot.type));
+      }
+      if (urlCancel || awaitingGesture || SIGNING_TYPES.has(promptType) || promptType === 'PREPARE') cancelFromPrompt();
     },
     /** Site overlay while the page builds a transaction. The wallet window is already open
      *  from the click, but SIGN_PSKT has not been posted yet, so Home looks idle. */

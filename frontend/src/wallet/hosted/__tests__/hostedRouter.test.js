@@ -101,7 +101,7 @@ function setup(extra = {}) {
 async function park(router, call) {
   const p = call();
   p.catch(() => {}); // a test that never settles it must not produce an unhandled rejection
-  await vi.waitFor(() => expect(router.pendingList().length).toBeGreaterThan(0));
+  await vi.waitFor(() => expect(router.pendingList().length).toBeGreaterThan(0), { interval: 1 });
   return { promise: p, item: router.pendingList()[0] };
 }
 
@@ -892,5 +892,35 @@ describe('audit W-03: a request that came in a link is marked', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(router.pendingList()[0].via).toBe('message');
     router.cancelAll(new Error('done'));
+  });
+});
+
+describe('resuming a hosted review', () => {
+  it('refuses to invoke the signer after wall-clock expiry with timers suspended', async () => {
+    let now = 100;
+    const { router, keyring } = setup({ now: () => now, approvalTimeoutMs: 5000 });
+    keyring.connected.add(SITE);
+    const sign = vi.fn();
+    const { item, promise } = await park(router, () => router.handleRequest(
+      PAGE_MESSAGES.SIGN_PSKT, { txJsonString: '{}' }, SITE,
+      { review: { deadline: 120, confirm: async () => { now = 121; } } },
+    ));
+    await expect(router.runApprovalCurrent(item.id, sign)).rejects.toThrow(/No pending/);
+    await expect(promise).rejects.toThrow(/timed out/);
+    expect(sign).not.toHaveBeenCalled();
+    expect(router.pendingList()).toHaveLength(0);
+  });
+
+  it('refuses the wrong account even after a valid return handshake', async () => {
+    const { router, keyring } = setup({ approvalTimeoutMs: 5000 });
+    keyring.connected.add(SITE);
+    const sign = vi.fn();
+    const { item, promise } = await park(router, () => router.handleRequest(
+      PAGE_MESSAGES.SIGN_MESSAGE, { message: 'isolated test' }, SITE,
+      { review: { deadline: Date.now() + 5000, account: 'different', confirm: async () => {} } },
+    ));
+    await expect(router.runApprovalCurrent(item.id, sign)).rejects.toThrow(/account changed/);
+    await expect(promise).rejects.toThrow(/account changed/);
+    expect(sign).not.toHaveBeenCalled();
   });
 });

@@ -106,7 +106,7 @@ describe('hosted send approval wiring', () => {
 
   it('refuses direct iframe protocol bypasses and rechecks standalone money clicks', () => {
     const requestGate = connectSource.indexOf('if (contextError) {');
-    const routerCall = connectSource.indexOf('router.handleRequest(msg.type, msg.payload, origin)', requestGate);
+    const routerCall = connectSource.indexOf('router.handleRequest(msg.type, msg.payload, origin, { review })', requestGate);
     expect(requestGate).toBeGreaterThan(-1);
     expect(routerCall).toBeGreaterThan(requestGate);
     expect(connectSource).toContain('if (from && !contextError) rememberPeer(from, origin)');

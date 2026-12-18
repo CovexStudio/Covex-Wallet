@@ -13,7 +13,7 @@ function setup() {
   const popup = { closed: false, close: vi.fn() };
   const openWindow = vi.fn(() => popup);
   const conn = createHostedWalletConnection({ walletOrigin: 'https://wallet.example',
-    walletUrl: 'https://wallet.example/', hostWindow: host, urlStore: storage,
+    walletUrl: 'https://wallet.example/', hostWindow: host, urlStore: storage, urlRequests: 'always',
     openWindow, requestTimeoutMs: 2000 });
   const promise = conn.provider.signPskt({ txJsonString: '{}' });
   const url = new URL(openWindow.mock.calls[0][0]);
