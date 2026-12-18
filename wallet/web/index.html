@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Covex</title>
+<title>Covex Wallet</title>
 <meta name="description" content="Non-custodial Kaspa wallet with first-class covenants. Keys stay on your device.">
 <meta name="theme-color" content="#070709">
 <meta name="color-scheme" content="dark">
@@ -58,9 +58,9 @@
         <p class="onboarding-lede">Keys stay on this device. Review each request before you sign.</p>
       </div>
       <ol class="setup-points">
-        <li><span>01</span>Keys are encrypted with your passphrase and stay on this device.</li>
-        <li><span>02</span>Every request shows what it spends and where it pays before you sign.</li>
-        <li><span>03</span>Your recovery words are shown once. Paper is the backup.</li>
+        <li><span>01</span>Your passphrase unlocks this wallet in this browser.</li>
+        <li><span>02</span>Check the destination and fee before signing a transaction.</li>
+        <li><span>03</span>Write your recovery words on paper. Keep them private and offline.</li>
       </ol>
     </div>
     <div class="setup-panel">
@@ -77,10 +77,10 @@
       <form id="create-form" class="setup-form">
         <div class="form-intro">
           <h2>Choose a passphrase</h2>
-          <p>Use a unique passphrase. Next, write down your 24 recovery words offline.</p>
+          <p>Use a unique passphrase. Have paper ready for your 24 recovery words.</p>
         </div>
         <label>Passphrase
-          <span class="password-field"><input type="password" id="create-pass" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters"><button type="button" class="password-toggle" data-toggle-password="create-pass" aria-pressed="false">Show</button></span>
+          <span class="password-field"><input type="password" id="create-pass" minlength="8" required autocomplete="new-password" placeholder="8+ characters"><button type="button" class="password-toggle" data-toggle-password="create-pass" aria-pressed="false">Show</button></span>
         </label>
           <p id="create-pass-hint" class="pass-hint" aria-live="polite"></p>
         <label>Confirm passphrase
@@ -129,7 +129,7 @@
             <p>It locks the restored wallet here. It does not need to match any earlier passphrase.</p>
           </div>
           <label>Passphrase
-            <span class="password-field"><input type="password" id="import-pass" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters"><button type="button" class="password-toggle" data-toggle-password="import-pass" aria-pressed="false">Show</button></span>
+            <span class="password-field"><input type="password" id="import-pass" minlength="8" required autocomplete="new-password" placeholder="8+ characters"><button type="button" class="password-toggle" data-toggle-password="import-pass" aria-pressed="false">Show</button></span>
           </label>
           <p id="import-pass-hint" class="pass-hint" aria-live="polite"></p>
           <label>Confirm passphrase
@@ -145,7 +145,7 @@
             <textarea id="import-hex" rows="2" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="64 hex characters"></textarea>
           </label>
           <label>Passphrase
-            <span class="password-field"><input type="password" id="import-hex-pass" minlength="8" required autocomplete="new-password" placeholder="At least 8 characters"><button type="button" class="password-toggle" data-toggle-password="import-hex-pass" aria-pressed="false">Show</button></span>
+            <span class="password-field"><input type="password" id="import-hex-pass" minlength="8" required autocomplete="new-password" placeholder="8+ characters"><button type="button" class="password-toggle" data-toggle-password="import-hex-pass" aria-pressed="false">Show</button></span>
           </label>
           <p id="import-hex-pass-hint" class="pass-hint" aria-live="polite"></p>
           <label>Confirm
@@ -208,7 +208,7 @@
       <div id="wallet-roster" class="wallet-roster" hidden></div>
       <div class="add-wallet-row account-choices" aria-label="Other wallets">
         <button type="button" id="create-wallet-locked" class="ghost">Create a new wallet</button>
-        <button type="button" id="add-wallet-locked" class="ghost">Log in to another existing wallet</button>
+        <button type="button" id="add-wallet-locked" class="ghost">Restore another wallet</button>
       </div>
       <details id="replace-wallet" class="replace-wallet">
       <summary>Erase this wallet</summary>
@@ -374,8 +374,8 @@
             <span class="amount-field"><input type="text" id="send-amount" required inputmode="decimal" placeholder="0"><button id="send-max" type="button" class="field-chip">Max</button><b>KAS</b></span>
           </label>
           <p id="send-fiat" class="send-fiat" aria-live="polite" hidden></p>
-          <p class="field-help">The network fee is priced from the size of the transaction and shown before you sign.</p>
-          <button type="submit" class="primary send-submit">Review</button>
+          <p class="field-help">Review the destination and network fee before signing.</p>
+          <button type="submit" class="primary send-submit">Review payment</button>
         </form>
         <div id="send-preview" hidden></div>
       </div>
@@ -385,7 +385,7 @@
           <div class="session-now-row">
             <div>
               <h2 id="session-now-heading">Signed in</h2>
-              <p class="field-help">Log out locks this wallet. It stays saved on this device and opens again with your passphrase.</p>
+              <p class="field-help">Logging out locks this wallet on this device. Your passphrase unlocks it.</p>
             </div>
             <button type="button" id="settings-lock" class="lock-button is-prominent"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/></svg>Log out</button>
           </div>
@@ -395,7 +395,7 @@
           <div id="saved-wallets" class="saved-wallets"></div>
           <div class="account-choices">
             <button type="button" id="create-wallet" class="ghost">Create a new wallet</button>
-            <button type="button" id="add-wallet" class="ghost">Log in to another existing wallet</button>
+            <button type="button" id="add-wallet" class="ghost">Restore another wallet</button>
           </div>
         </section>
         <section class="session-card" aria-labelledby="sites-heading">
@@ -488,29 +488,32 @@
     </nav>
   </section>
 
-  <dialog id="reveal-copy-confirm" class="confirm-dialog">
-    <p>Copy your recovery words? Other apps, clipboard history and synced devices can read the clipboard. Writing them on paper is safer.</p>
+  <dialog id="reveal-copy-confirm" class="confirm-dialog" aria-labelledby="copy-title" aria-describedby="copy-note">
+    <h2 id="copy-title">Copy recovery words?</h2>
+    <p id="copy-note">Other apps, clipboard history and synced devices may keep a copy. Anyone with these words can access your funds. Writing them on paper is safer.</p>
     <div class="confirm-actions">
       <button type="button" id="reveal-copy-yes" class="primary">Copy anyway</button>
-      <button type="button" id="reveal-copy-no" class="ghost">Cancel</button>
+      <button type="button" id="reveal-copy-no" class="ghost" autofocus>Cancel</button>
     </div>
     <form method="dialog" class="dialog-x-form"><button type="submit" class="dialog-x" value="cancel" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></form>
   </dialog>
 
-  <dialog id="lock-confirm" class="confirm-dialog">
-    <p>Log out of this wallet? It stays saved on this device. You will need your passphrase to open it again.</p>
+  <dialog id="lock-confirm" class="confirm-dialog" aria-labelledby="logout-title" aria-describedby="logout-note">
+    <h2 id="logout-title">Log out of this wallet?</h2>
+    <p id="logout-note">Your wallet stays saved on this device. You’ll need your passphrase to open it again.</p>
     <div class="confirm-actions">
       <button type="button" id="lock-confirm-yes" class="primary">Log out</button>
-      <button type="button" id="lock-confirm-no" class="ghost">Cancel</button>
+      <button type="button" id="lock-confirm-no" class="ghost" autofocus>Cancel</button>
     </div>
     <form method="dialog" class="dialog-x-form"><button type="submit" class="dialog-x" value="cancel" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></form>
   </dialog>
 
-  <dialog id="remove-wallet-confirm" class="confirm-dialog">
+  <dialog id="remove-wallet-confirm" class="confirm-dialog" aria-labelledby="remove-title" aria-describedby="remove-wallet-copy">
+    <h2 id="remove-title">Remove saved wallet</h2>
     <p id="remove-wallet-copy">Remove this wallet from this browser? You still need the written recovery phrase to use it again.</p>
     <div class="confirm-actions">
       <button type="button" id="remove-wallet-yes" class="primary">Remove</button>
-      <button type="button" id="remove-wallet-no" class="ghost">Keep</button>
+      <button type="button" id="remove-wallet-no" class="ghost" autofocus>Keep</button>
     </div>
     <form method="dialog" class="dialog-x-form"><button type="submit" class="dialog-x" value="cancel" aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button></form>
   </dialog>
