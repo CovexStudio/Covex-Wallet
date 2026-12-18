@@ -1,5 +1,7 @@
 # Integrating Covex Wallet
 
+[Resuming a hosted review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md) explains reloads, expiry and cancellation. A lost wallet window requires a new review.
+
 [Wallet overview](../README.md) · [Developer source](../frontend/src/wallet/) · [Build and test](../README.md#build-and-test) · [Recovery files](https://github.com/CovexStudio/covex-recovery)
 
 <picture>

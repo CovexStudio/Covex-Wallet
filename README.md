@@ -11,6 +11,8 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 
 ## Before you approve
 
+If the browser interrupted approval, [return to the original review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md). Check for an existing submission before retrying.
+
 1. Open [wallet.covex.studio](https://wallet.covex.studio) directly. Check the domain. Back up your recovery words offline before relying on the wallet. A passphrase unlocks the local vault. It cannot restore a lost vault by itself.
 2. Connect only to a site you recognize. Connecting can share your public account. Each signature request has its own approval.
 3. Check the requesting origin, selected account, network, recipient, lock conditions, total wallet change and fee. Decline if you cannot explain an output or the authority the signature grants.
