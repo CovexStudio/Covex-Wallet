@@ -16,7 +16,7 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 | Connect | Only share your selected public account with the site you intended to open. |
 | Approve terms | Read the entire message. Compare the agreement version, participants and amount with your own copy. A later payment needs a separate review. |
 | Sign a transaction | Check the account, network, recipient, lock, change, fee and total wallet cost. A custom output can restrict future access. |
-| Retry after interruption | [Resume the original review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md). If a transaction may have been submitted, check its status before trying again. |
+| Return after interruption | [Resume the original review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md) if it is still open. If a payment may have been submitted, check its transaction ID and wallet history before trying again. |
 
 1. Open [wallet.covex.studio](https://wallet.covex.studio) directly. Check the domain. Back up your recovery words offline before relying on the wallet. A passphrase unlocks the local vault. It cannot restore a lost vault by itself.
 2. Compare the requesting origin with the site you opened. A page can describe a transaction incorrectly. Rely on the wallet's independent review and decline any output you cannot explain.
@@ -41,9 +41,11 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 
 A site sends a transaction and identifies the inputs it wants signed. The [PSKT signer](frontend/src/wallet/ext/signPskt.js) parses that transaction, calculates the signing digest for each requested input and returns partial signatures. A complete transaction can be submitted by whoever has it. Some applications submit immediately after approval.
 
-For a standard Schnorr input using `SIGHASH_ALL`, the assembled witness pushes 64 signature bytes and the type byte `01`. A script-hash input may also need ordered arguments, additional signatures and the redeem script. Check the scope of any alternative signature type. See the [request review](wallet/web/requestReview.js) and [script support guide](https://github.com/CovexStudio/Covex/blob/main/docs/covenant-support.md).
+**Check what the signature covers.** `ALL` commits to every output. `SINGLE` covers only the output at the same position as the input. Someone completing a partially signed transaction may be able to change the others. Covex Wallet refuses to sign a plain key coin when its signature would cover no output. This also applies to coins paying a contract's fee.
 
-The hosted review asks for explicit acknowledgment when a readable script-hash output has rules the wallet cannot establish. An unreadable transaction can be refused outright. Changing accounts, switching networks or locking the wallet can invalidate an open approval.
+For a standard Schnorr input using `SIGHASH_ALL`, the assembled witness pushes 64 signature bytes and the type byte `01`. A script-hash input may also need ordered arguments, additional signatures and the redeem script. See the [signature coverage and compatibility reference](docs/signing.md) and [script support guide](https://github.com/CovexStudio/Covex/blob/main/docs/covenant-support.md).
+
+The [hosted review](wallet/web/requestTrust.js) can ask you to acknowledge that an output may lock funds under rules the wallet cannot verify. Check the contract independently before ticking the box. If the wallet cannot build a readable review, signing stays disabled. After a lock or account change, start a fresh review.
 
 ## What a page is allowed to send
 
@@ -69,7 +71,7 @@ async function walletStatus(provider) {
 }
 ```
 
-Call `walletStatus(window.covex)` from your application. Only call `requestAccounts()` after the user selects Connect. See the [provider and hosted protocol guide](docs/index.md) for permissions, events and error handling.
+Call `walletStatus(window.covex)` from your application. This eight-second budget limits a read-only status check. Only call `requestAccounts()` after the user selects Connect. See the [provider and hosted protocol guide](docs/index.md) for permissions, events and error handling.
 
 | User intent | Provider method | Effect |
 | --- | --- | --- |
@@ -77,9 +79,9 @@ Call `walletStatus(window.covex)` from your application. Only call `requestAccou
 | Inspect | `getAccounts`, `getNetwork`, `getBalance` | Reads authorized state |
 | Authorize a message | `signMessage` | Signs the displayed message under the requested format |
 | Add transaction signatures | `signPskt` | Returns a signed response to the caller |
-| Send KAS | `sendKaspa` | Requests a payment that can reach mainnet |
+| Send KAS | `sendKaspa`, `sendKaspaWithNote` | Requests a payment that can reach mainnet |
 
-A connection prompt in the hosted wallet opens in a top-level page. The wallet rejects framed approvals. [Hosted messages](frontend/src/wallet/hosted/protocol.js) and [extension messages](frontend/src/wallet/ext/messages.js) have distinct formats.
+The hosted wallet uses a top-level window or tab and rejects framed approvals. [Handle a return or lost reply](docs/signing.md#returning-to-the-app) according to the original request type. [Hosted messages](frontend/src/wallet/hosted/protocol.js) and [extension messages](frontend/src/wallet/ext/messages.js) have distinct formats.
 
 ## The vault
 
