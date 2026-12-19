@@ -1,7 +1,8 @@
 import { decodeKaspaAddress, encodeKaspaAddress, ADDRESS_VERSION } from '../../lib/multiparty/kaspaAddress.js';
 
 const P2PK = /^20([0-9a-f]{64})ac$/i;
-const P2PK_ECDSA = /^21([0-9a-f]{66})ac$/i;
+// OpData33 <compressed public key> OpCheckSigECDSA (0xab).
+const P2PK_ECDSA = /^21(0[23][0-9a-f]{64})ab$/i;
 const P2SH = /^aa20([0-9a-f]{64})87$/i;
 
 function hexToBytes(hex) {

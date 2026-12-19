@@ -42,6 +42,7 @@
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1';
 import { calcTxSighashHex, calcTxSighashEcdsaHex, ALLOWED_SIGHASH_TYPES } from '../../lib/redeemer/spendSighash.js';
 import { addressFromScriptHex, reviewBuiltTransaction } from '../core/txReview.js';
+import { sighashWords } from '../core/sighash.js';
 
 // SighashType::All, the default. Since the wallet stream (G10) the other five types Kaspa allows
 // are computed too (calcTxSighashHex hashType, pinned to the rusty-kaspa v2.0.1 vectors); any
@@ -296,14 +297,14 @@ export function previewSignPskt({ txJsonString, options }) {
       sighashHex: scheme === 'ecdsa' ? calcTxSighashEcdsaHex(params) : calcTxSighashHex(params),
     };
   });
-  // A plain coin of a key (not a covenant coin) signed without its outputs is a blank cheque:
-  // anyone holding the signature could send that coin anywhere. Covex Wallet refuses NONE on
-  // such coins; a covenant coin is still bound by its own script, so it may use any type.
+  // Keep the spending policy aligned with the review. NONE and SINGLE
+  // without a same-index output both leave a plain key coin's payout open.
+  // A script-hash coin has its own spending conditions.
   for (const d of digests) {
     const inp = tx.inputs[d.index];
     const plain = /^(20[0-9a-f]{64}ac|21[0-9a-f]{66}ab)$/.test(String(inp.prevSpkHex || ''));
-    if (plain && (d.sighashType & 0x07) === 0x02) {
-      throw new Error(`Input ${d.index} is a plain coin of a key. Covex Wallet will not sign it without its outputs, because anyone could then send it anywhere.`);
+    if (plain && sighashWords(d.sighashType, { inputIndex: d.index, outputCount: tx.outputs.length }).risky) {
+      throw new Error(`Input ${d.index + 1} is a plain wallet coin. Covex Wallet will not sign it without its outputs. Use ALL or pair SINGLE with an output at position ${d.index + 1}.`);
     }
   }
   const totalOut = tx.outputs.reduce((acc, o) => acc + BigInt(o.valueSompi), 0n);
