@@ -67,3 +67,21 @@ export function sompiInputValue(sompi) {
   const fraction = String(amount % 100000000n).padStart(8, '0').replace(/0+$/, '');
   return `${whole}${fraction ? `.${fraction}` : ''}`;
 }
+
+// A suspended tab can resume after the timer's scheduled delivery. In that case
+// also check the wall-clock deadline before a late value can replace the UI.
+export async function boundedWalletAction(task, timeoutMs = 12000) {
+  const controller = new AbortController();
+  const expiresAt = Date.now() + timeoutMs;
+  const error = new Error('The wallet request timed out. Check your connection and try again.');
+  error.walletTimeout = true;
+  let timer;
+  try {
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => { reject(error); controller.abort(); }, timeoutMs);
+    });
+    const result = await Promise.race([task(controller.signal, expiresAt), timeout]);
+    if (Date.now() >= expiresAt) throw error;
+    return result;
+  } finally { clearTimeout(timer); }
+}

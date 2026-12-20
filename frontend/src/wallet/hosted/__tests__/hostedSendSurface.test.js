@@ -112,7 +112,11 @@ describe('hosted send approval wiring', () => {
     expect(connectSource).toContain('if (from && !contextError) rememberPeer(from, origin)');
 
     const assertions = appSource.match(/dapp\.assertTopLevelApproval\(\)/g) || [];
-    expect(assertions).toHaveLength(2);
+    expect(assertions).toHaveLength(3);
+    const walletBoundary = appSource.indexOf('sign: () => kr.withCurrentWallet(() => {');
+    const freshCheck = appSource.indexOf('dapp.assertTopLevelApproval()', walletBoundary);
+    expect(freshCheck).toBeGreaterThan(walletBoundary);
+    expect(freshCheck).toBeLessThan(appSource.indexOf('kr.confirmSend(params)', walletBoundary));
     for (const signingCall of [
       'sign: () => kr.withCurrentWallet(() => {',
       'sign: () => kr.withCurrentWallet(() => kr.covenantRedeem(input))',

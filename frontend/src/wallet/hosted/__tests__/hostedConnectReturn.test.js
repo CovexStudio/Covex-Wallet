@@ -3,7 +3,6 @@
 // the wallet and the wallet brings it back. Nothing here may navigate a page away unasked.
 import { describe, it, expect, vi } from 'vitest';
 import { createHostedWalletConnection } from '../hostedProvider.js';
-import { PAGE_MESSAGES } from '../../ext/messages.js';
 import { HOSTED_KINDS, makeHostedResponse, makeReady } from '../protocol.js';
 import { NONCE_PARAM, REQUEST_PARAM, RETURN_PARAM } from '../returnUrl.js';
 

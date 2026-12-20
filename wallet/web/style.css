@@ -4115,6 +4115,58 @@ main .confirm-dialog .dialog-x { background: transparent; border: 0; }
   position: sticky !important; bottom: 0; z-index: 3;
 }
 
+/* Leave warnings, origin and wallet impact visible on small screens.
+   Only the duplicate icon is removed, and only for known requests. */
+body.approval-open .dapp-request .req-actions {
+  border-top: 1px solid var(--review-line) !important;
+  background: var(--review-panel) !important;
+}
+.dapp-request .req-detail > .warn {
+  color: #ffda98; background: #241e17; border-inline-start: 3px solid #e8b769;
+  border-radius: 4px var(--review-radius) var(--review-radius) 4px;
+  padding: 10px 12px; margin-block: 12px; line-height: 1.5; overflow-wrap: anywhere;
+}
+.dapp-request .req-detail > .warn[role="alert"] {
+  color: #ffb6af; background: #2b181b; border-color: #ff9286;
+}
+.dapp-request .req-detail > .warn a {
+  color: inherit; text-decoration: underline; text-underline-offset: .2em;
+}
+.dapp-request .approval-origin.is-known.no-badge { display: block; padding-block: 2px; margin-bottom: 14px; }
+.dapp-request .approval-origin.is-known.no-badge .approval-site-mark { display: none; }
+.dapp-request .approval-origin.is-known.no-badge .approval-origin-copy {
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px;
+}
+.dapp-request .approval-origin.is-known.no-badge small { margin: 0; font-size: 13px; }
+.dapp-request .approval-origin.is-known.no-badge code { font-size: 14px; min-width: 0; }
+@media (max-height: 640px) {
+  .dapp-request .approval-sheet { padding-top: max(8px,env(safe-area-inset-top)) !important; }
+  .dapp-request .approval-topline { margin-bottom: 4px; }
+  .dapp-request .approval-sheet h2 { font-size: 21px; margin-bottom: 6px; }
+  .dapp-request .approval-origin.is-known.no-badge { margin-bottom: 8px; }
+  .dapp-request .approval-risk { padding: 8px 10px; }
+  .dapp-request .review-account { padding: 6px 0; }
+  .dapp-request .req-detail .approval-amount { margin: 8px 0 12px; }
+  .dapp-request .approval-sheet > .req-actions { padding-block: 8px max(10px,env(safe-area-inset-bottom)) !important; }
+}
+@media (min-width: 520px) and (max-height: 480px) {
+  .dapp-request .approval-sheet { max-width: 720px; width: min(100%,720px); }
+  .dapp-request .approval-sheet h2 { font-size: 20px; }
+  .dapp-request .approval-risk :is(strong,p) { display: inline; }
+  .dapp-request .approval-risk strong { margin-inline-end: 8px; }
+  .dapp-request .req-detail .approval-amount { display: flex; align-items: baseline; gap: 2px 12px; flex-wrap: wrap; }
+  .dapp-request .req-detail .approval-amount p { font-size: 26px; }
+}
+
+@media (min-width: 520px) and (max-height: 375px) {
+  .dapp-request .approval-sheet:has(.approval-topline + h2) {
+    display: grid !important; grid-template-columns: minmax(0,1fr) auto; grid-auto-rows: max-content;
+  }
+  .dapp-request .approval-sheet:has(.approval-topline + h2) > * { grid-column: 1 / -1; }
+  .dapp-request .approval-sheet:has(.approval-topline + h2) > .approval-topline { grid-area: 1 / 2; }
+  .dapp-request .approval-sheet > .approval-topline + h2 { grid-area: 1 / 1; align-self: center; }
+}
+
 /* The standard wallet uses the approval palette. Custom themes retain their backgrounds. */
 html[data-wallet-style="kaspa"]:has(main:is([data-screen="locked"],[data-screen="wallet"])),
 html[data-wallet-style="kaspa"] body:has(main:is([data-screen="locked"],[data-screen="wallet"])) {
@@ -4171,3 +4223,24 @@ html[data-wallet-style="kaspa"] :is(.wallet-hero,.list-card,.transaction-form,.r
   main[data-screen="wallet"] .wallet-shell { gap: 6px; }
   main[data-screen="wallet"] .wallet-tabs button { flex-direction: row; gap: 5px; min-height: 44px; }
 }
+
+/* Keep both payment decisions together above the bottom navigation. */
+#send-preview:focus { outline: none; }
+#send-preview .send-review-hero { margin: 0 0 14px; min-width: 0; }
+#send-preview .send-review-hero strong { font-size: clamp(24px, 7vw, 32px); overflow-wrap: anywhere; }
+#send-preview .preview-actions { grid-template-columns: minmax(0, 0.75fr) minmax(0, 1.25fr); }
+#send-preview .preview-actions button { min-width: 0; padding-inline: 8px !important; border-radius: var(--review-radius) !important; }
+#send-preview .tx-status { line-height: 1.5; overflow-wrap: anywhere; }
+#send-preview dd, .tx-sheet .tx-amount { font-variant-numeric: tabular-nums; }
+#send-preview .preview-technical dl { grid-template-columns: minmax(0, 1fr); gap: 4px; }
+#send-preview .preview-technical dd { text-align: left; margin-bottom: 8px; }
+#receive-qr[hidden] { display: none; }
+@media (max-width: 360px), (max-height: 440px) {
+  #send-preview { margin-top: 0; padding: 14px; }
+  #send-preview .send-review-hero { gap: 4px; margin-bottom: 10px; }
+  #send-preview dl { margin-bottom: 8px; }
+  #send-preview .preview-technical { margin-bottom: 8px; }
+  .tx-sheet .tx-amount { font-size: 24px; }
+}
+#send-preview .preview-actions.single-action { grid-template-columns: minmax(0, 1fr); }
+#send-preview .tx-status:not([hidden]) { margin: 0 0 12px; }

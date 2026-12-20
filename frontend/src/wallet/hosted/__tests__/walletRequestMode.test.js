@@ -2,7 +2,7 @@
 // it closes itself after the answer, or sends the tab back with the answer in the fragment.
 import { describe, it, expect } from 'vitest';
 import {
-  CLOSE_CHECK_MS, CLOSE_DELAY_MS, FOLLOW_UP_WAIT_MS, IDLE_EXIT_MS, REDIRECT_DELAY_MS, REQUEST_CLASS,
+  CLOSE_DELAY_MS, FOLLOW_UP_WAIT_MS, IDLE_EXIT_MS, REDIRECT_DELAY_MS, REQUEST_CLASS,
   createRequestFlow, markRequestModeEarly,
 } from '../../../../../wallet/web/requestMode.js';
 import { parseReturnHash } from '../returnUrl.js';

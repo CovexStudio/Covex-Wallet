@@ -11,6 +11,13 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 
+// Release comparisons supply the same Unix timestamp to both builds.
+// Reject invalid metadata before touching an existing output directory.
+const epoch = process.env.SOURCE_DATE_EPOCH;
+if (epoch !== undefined && (!/^\d+$/.test(epoch) || Number(epoch) > 8640000000000)) {
+  throw new Error('SOURCE_DATE_EPOCH must be a non-negative Unix timestamp in seconds.');
+}
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(HERE, 'dist');
 const require = createRequire(path.join(HERE, '../../frontend/package.json'));
@@ -142,5 +149,5 @@ if (bad.length > 0) {
 }
 
 if (!existsSync(path.join(DIST, 'index.html'))) { console.error('build: dist/index.html missing'); process.exit(1); }
-writeFileSync(path.join(DIST, 'BUILD.txt'), `Covex Wallet web app\n${new Date().toISOString()}\nCommit: ${commit}\nProtocol: ${protocolVersion}\nStatic PWA; app.js is self-contained; only the public Kaspa API is contacted.\n`);
+writeFileSync(path.join(DIST, 'BUILD.txt'), `Covex Wallet web app\n${(epoch === undefined ? new Date() : new Date(Number(epoch) * 1000)).toISOString()}\nCommit: ${commit}\nProtocol: ${protocolVersion}\nStatic wallet app. Network requests can use the configured relay and public Kaspa API.\n`);
 console.log('web wallet built into wallet/web/dist');

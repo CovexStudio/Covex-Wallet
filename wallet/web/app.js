@@ -43,6 +43,7 @@ import { renderReceiveQr } from './qr.js';
 import { wordlist as BIP39_ENGLISH } from '../../frontend/node_modules/@scure/bip39/wordlists/english.js';
 import { passphraseHint, matchHint, challengeResults } from './phraseGrid.js';
 import { mountPhraseGrid, renderRevealGrid, renderConfirmGrid, markConfirmGrid } from './phraseGridUi.js';
+import { outputScriptForAddress } from '../../frontend/src/lib/redeemer/spendSighash.js';
 import { publicApiBaseFor } from '../../frontend/src/lib/kaspaPublicApi.js';
 import {
   ADDRESS_BOOK_KEY,
@@ -51,6 +52,8 @@ import {
   contactName,
   formatKas,
   historyRows,
+  parseActivity,
+  acceptanceStatus,
   historyTitle,
   middleTruncate,
   parseAddressBook,
@@ -62,6 +65,7 @@ import { describeLockingScript } from './scriptReadout.js';
 import {
   assertPassphraseConfirmation,
   maximumSpendableSompi,
+  boundedWalletAction,
   recoveryChallengeIndexes,
   recoveryChallengeMatches,
   sompiInputValue,
@@ -522,7 +526,7 @@ function startBalancePoll(address) {
   stopBalancePoll();
   balancePollAddress = next;
   balancePollId = setInterval(() => {
-    if (app.dataset.screen !== 'wallet') return;
+    if (app.dataset.screen !== 'wallet' || $('balance').getAttribute('aria-busy') === 'true' || document.hidden) return;
     void loadBalance(next, { quiet: true });
   }, BALANCE_POLL_MS);
 }
@@ -545,12 +549,32 @@ let lastBalanceSompi = null;
 // back), and a read started for the previous wallet could still land after the switch. The card
 // is cleared when the address changes, and a read for any other address is dropped.
 let balanceAddress = '';
+let balanceToken = 0;
 
 function resetBalanceView(address) {
   balanceAddress = String(address || '');
+  balanceToken++;
+  historyToken++;
+  historyLoading = false;
+  historyAddress = '';
+  $('history-more').hidden = true;
+  document.querySelector('.tx-sheet[open]')?.close();
+  $('quick-refresh').disabled = false;
+  $('wallet-action-status').textContent = '';
+  $('receive-amount').value = '';
+  $('receive-qr').replaceChildren();
+  $('address').dataset.full = '';
+  $('address').textContent = '';
+  $('address').removeAttribute('title');
+  setReceiveAddress('');
+  resetSend();
+  $('cov-preview').replaceChildren();
+  $('cov-preview').hidden = true;
+  $('cov-form').hidden = false;
   lastBalanceSompi = null;
   const balance = $('balance');
   if (balance) {
+    balance.removeAttribute('aria-busy');
     balance.dataset.state = 'loading';
     balance.textContent = '…';
   }
@@ -558,7 +582,7 @@ function resetBalanceView(address) {
   if ($('send-available')) $('send-available').textContent = 'Loading...';
   if ($('balance-live')) $('balance-live').hidden = true;
   const list = $('history-list');
-  if (list && historyAddress !== balanceAddress) list.replaceChildren(historyLoadingRows());
+  if (list) list.replaceChildren(historyLoadingRows());
 }
 
 /** Big number plus a smaller unit, and the same amount in the Assets row. */
@@ -581,39 +605,62 @@ async function walletAddresses(state) {
   const s = state || await kr.getState();
   try { return [...new Set([s.address, ...(await kr.spendAddresses())])].filter(Boolean); } catch { return [s.address]; }
 }
-async function walletSpendUtxos(state) {
+async function walletSpendUtxos(state, signal) {
   const s = state || await kr.getState();
   const addrs = await walletAddresses(s);
-  const lists = await Promise.all(addrs.map(async (a) => (await fetchAddressUtxos(a, 'mainnet'))
-    .map((u) => ({ ...u, scriptKind: s.kip22Address && a === s.kip22Address && a !== s.address ? 'kip22' : 'p2pk' }))));
+  const lists = await Promise.all(addrs.map(async a => {
+    const expected = outputScriptForAddress(a).scriptHex;
+    const scriptKind = a === s.kip22Address && a !== s.address ? 'kip22' : 'p2pk';
+    const coins = await fetchAddressUtxos(a, 'mainnet', signal);
+    return coins.map(coin => {
+      // Invalid index and amount values from the API can be null. Never
+      // coerce them into output zero or spend another lock with this key.
+      if (!Number.isInteger(coin.index) || !/^[1-9]\d*$/.test(coin.amountSompi) ||
+          coin.reorged || (coin.scriptHex && coin.scriptHex !== expected)) {
+        throw new Error('The node returned an inconsistent coin. Refresh your balance before trying again.');
+      }
+      return { ...coin, scriptKind };
+    });
+  }));
   return lists.flat();
 }
 async function loadBalance(address, { quiet = false } = {}) {
+  if (!address || address !== balanceAddress) return false;
+  const token = ++balanceToken;
   if (!quiet) $('quick-refresh').disabled = true;
   $('balance').setAttribute('aria-busy', 'true');
   try {
-    let addrs = [address];
-    try { const st = await kr.getState(); if (st.address === address) addrs = await walletAddresses(st); } catch { /* locked: this address only */ }
-    const parts = await Promise.all(addrs.map((a) => fetchAddressBalanceSompi(a, 'mainnet')));
+    const parts = await boundedWalletAction(async signal => {
+      const state = await kr.getState();
+      if (state.locked || state.address !== address) throw new Error('Wallet changed.');
+      const addrs = [...new Set([address, state.kip22Address].filter(Boolean))];
+      return Promise.all(addrs.map(a => fetchAddressBalanceSompi(a, 'mainnet', signal)));
+    });
     const sompi = parts.reduce((t, x) => t + BigInt(String(x)), 0n);
     const exactBalance = BigInt(String(sompi));
     if (address !== balanceAddress) return;
+    if (token !== balanceToken) return false;
     $('balance').dataset.state = 'ready';
     paintBalance(exactBalance);
     if (lastBalanceSompi !== null && lastBalanceSompi !== exactBalance) void loadHistory(address, { quiet: true });
     lastBalanceSompi = exactBalance;
     $('send-available').textContent = `${sompiInputValue(exactBalance)} KAS`;
     stampBalanceLive(true);
+    return true;
   } catch {
     if (address !== balanceAddress) return;
+    if (token !== balanceToken) return false;
     $('balance').dataset.state = 'unknown';
     $('balance').textContent = 'Unavailable';
     $('asset-kas-amount').textContent = 'Unavailable';
     $('send-available').textContent = 'Unavailable';
     stampBalanceLive(false);
+    return false;
   } finally {
-    $('balance').removeAttribute('aria-busy');
-    if (!quiet) $('quick-refresh').disabled = false;
+    if (token === balanceToken) {
+      $('balance').removeAttribute('aria-busy');
+      $('quick-refresh').disabled = false;
+    }
   }
 }
 
@@ -995,7 +1042,7 @@ function receiveAmountSompi(raw) {
   if (!/^\d{1,11}(\.\d{0,8})?$/.test(t)) return NaN;
   const [w, f = ''] = t.split('.');
   const v = BigInt(w) * 100000000n + BigInt((f + '00000000').slice(0, 8));
-  return v > 0n ? v : null;
+  return v > 0n ? v : NaN;
 }
 function sompiToKasText(v) {
   const w = v / 100000000n; const f = (v % 100000000n).toString().padStart(8, '0').replace(/0+$/, '');
@@ -1013,18 +1060,24 @@ function paintReceiveQr() {
   if (!uri) return;
   const input = $('receive-amount');
   const note = $('receive-qr-note');
-  if (Number.isNaN(amt)) {
+  const invalid = Number.isNaN(amt);
+  $('share-receive').disabled = invalid;
+  $('receive-qr').hidden = invalid;
+  $('receive-qr').replaceChildren();
+  if (invalid) {
     input.setAttribute('aria-invalid', 'true');
-    note.textContent = 'Type the amount as a number, such as 1.5. Up to 8 decimals.';
+    note.textContent = 'Enter a positive amount with up to 8 decimals or clear the field for an address only.';
     note.dataset.level = 'warn';
   } else {
     input.removeAttribute('aria-invalid');
     note.dataset.level = '';
     note.textContent = typeof amt === 'bigint'
-      ? `Asks for ${sompiToKasText(amt)} KAS. Any Kaspa wallet can scan this.`
+      ? `Asks for ${sompiToKasText(amt)} KAS. Check the amount in the paying wallet.`
       : 'Any Kaspa wallet can scan this to pay you.';
   }
-  try { renderReceiveQr($('receive-qr'), Number.isNaN(amt) ? receiveFull() : uri); } catch (e) { showError(e); }
+  if (!invalid) {
+    try { renderReceiveQr($('receive-qr'), uri); } catch (e) { showError(e); }
+  }
   $('copy-receive-link').hidden = typeof amt !== 'bigint';
 }
 $('receive-amount').addEventListener('input', paintReceiveQr);
@@ -1067,15 +1120,17 @@ $('copy-addr').onclick = () => copyReceiveAddress().catch(showError);
 $('copy-receive-full').onclick = () => copyReceiveAddress($('copy-receive-full')).catch(showError);
 $('share-receive').onclick = async () => {
   clearError();
-  const { uri } = receiveUri();
-  const address = uri || receiveFull();
+  const { uri, amt } = receiveUri();
+  if (!uri || Number.isNaN(amt)) return;
+  const request = typeof amt === 'bigint' ? 'Payment link' : 'Receive address';
   try {
     if (typeof navigator.share === 'function') {
-      await navigator.share({ title: 'Covex Wallet receive address', text: address });
-      $('wallet-action-status').textContent = 'Receive address shared.';
+      await navigator.share({ title: 'Covex Wallet ' + request.toLowerCase(), text: uri });
+      $('wallet-action-status').textContent = request + ' shared.';
       return;
     }
-    await copyReceiveAddress($('share-receive'));
+    await navigator.clipboard.writeText(uri);
+    $('wallet-action-status').textContent = request + ' copied.';
   } catch (error) {
     if (error?.name !== 'AbortError') showError(error);
   }
@@ -1136,8 +1191,9 @@ $('quick-refresh').onclick = async () => {
   clearError();
   try {
     const state = await kr.getState();
-    await Promise.all([loadBalance(state.address), loadHistory(state.address)]);
-    $('wallet-action-status').textContent = 'Balance and activity refreshed.';
+    const results = await Promise.all([loadBalance(state.address), loadHistory(state.address)]);
+    if (balanceAddress === state.address) $('wallet-action-status').textContent =
+      results.every(Boolean) ? 'Balance and activity refreshed.' : 'Some wallet data is unavailable. Try again.';
   } catch (e) { showError(e); }
 };
 
@@ -1151,46 +1207,96 @@ $('paste-send-address').onclick = async () => {
   } catch (error) { showError(error); }
 };
 
-$('send-max').onclick = async () => {
-  clearError();
-  const button = $('send-max');
-  button.disabled = true;
-  try {
-    const state = await kr.getState();
-    const toAddress = $('send-to').value.trim();
-    if (!toAddress) throw new Error('Enter the recipient address before using MAX.');
-    const utxos = await walletSpendUtxos(state);
-    const amount = maximumSpendableSompi(utxos, sendFeeSompi(utxos.length, 1, utxos.map((u) => u.scriptKind || 'p2pk')));
-    // Building once validates the destination and proves the displayed maximum is a complete,
-    // relay-priced one-output transaction before it reaches the form.
-    kr.buildSend({ utxos, toAddress, amountSompi: amount.toString() });
-    $('send-amount').value = sompiInputValue(amount);
-    $('wallet-action-status').textContent = 'Maximum spendable amount filled. Review the network fee before signing.';
-  } catch (error) { showError(error); }
-  finally { button.disabled = false; }
-};
+// The generation belongs to this wallet and the exact fields the user saw.
+// Input is still editable during a lookup. Edits invalidate the old answer.
+let sendVersion = 0;
+let maxReview = null;
+const reviewButton = $('send-form').querySelector('[type=submit]');
+function sendBusy(mode = '') {
+  $('send-max').disabled = reviewButton.disabled = !!mode;
+  $('send-max').textContent = mode === 'max' ? '…' : 'Max';
+  reviewButton.textContent = mode === 'review' ? 'Checking coins…' : 'Review payment';
+}
 
-$('send-form').onsubmit = async (ev) => {
-  ev.preventDefault();
+function invalidateSend() {
+  sendVersion++;
+  maxReview = null;
+  sendBusy();
+}
+$('send-form').addEventListener('input', invalidateSend);
+
+function resetSend(clear = true) {
+  invalidateSend();
+  $('send-preview').hidden = true;
+  $('send-preview').replaceChildren();
+  $('send-form').hidden = false;
+  if (clear) {
+    $('send-form').reset();
+    $('send-fiat').hidden = true;
+    syncSendContact();
+  }
+}
+
+async function prepareSend(maximum) {
+  if (reviewButton.disabled || $('send-form').hidden) return;
+  const token = ++sendVersion;
+  const address = balanceAddress;
+  const toAddress = $('send-to').value.trim();
+  const amountText = $('send-amount').value;
+  const current = () => token === sendVersion && address === balanceAddress &&
+    !$('send-form').hidden && toAddress === $('send-to').value.trim() && amountText === $('send-amount').value;
   clearError();
+  sendBusy(maximum ? 'max' : 'review');
   try {
-    const state = await kr.getState();
-    const utxos = await walletSpendUtxos(state);
-    // The keyring computes a deterministic fixed point from the inputs it actually selects.
-    const params = { utxos, toAddress: $('send-to').value.trim(), amountSompi: kasToSompi($('send-amount').value).toString() };
+    if (!toAddress) throw new Error('Enter the recipient address before using MAX.');
+    const requested = maximum ? null : kasToSompi(amountText);
+    const utxos = await boundedWalletAction(async signal => {
+      const state = await kr.getState();
+      if (state.locked || state.address !== address || state.network !== 'mainnet') throw new Error('Check the active wallet before sending.');
+      const coins = await walletSpendUtxos(state, signal);
+      const latest = await kr.getState();
+      if (latest.locked || latest.address !== address || latest.network !== state.network || latest.kip22Address !== state.kip22Address) {
+        throw new Error('The active wallet changed. Review the payment again.');
+      }
+      return coins;
+    });
+    if (!current()) return;
+    const amount = requested ?? maximumSpendableSompi(utxos, sendFeeSompi(utxos.length, 1, utxos.map(u => u.scriptKind || 'p2pk')));
+    const params = { utxos, toAddress, amountSompi: amount.toString() };
     const { preview } = kr.buildSend(params);
+    if (maximum) {
+      $('send-amount').value = sompiInputValue(amount);
+      $('send-amount').dispatchEvent(new Event('input'));
+      maxReview = { binding: preview.binding };
+      $('wallet-action-status').textContent = 'Maximum spendable amount filled. Review the network fee before signing.';
+      return;
+    }
+    if (maxReview && maxReview.binding !== preview.binding) {
+      throw new Error('The coins or fee changed. Choose Max again or enter a new amount.');
+    }
     renderSendPreview(params, preview);
-  } catch (e) { showError(e); }
-};
+  } catch (error) {
+    if (current()) showError(error);
+  } finally {
+    if (token === sendVersion) sendBusy();
+  }
+}
+$('send-max').onclick = () => prepareSend(true);
+$('send-form').onsubmit = ev => { ev.preventDefault(); void prepareSend(false); };
 
 function renderSendPreview(params, preview) {
+  const token = sendVersion;
+  const address = balanceAddress;
+  const unchanged = () => token === sendVersion && address === balanceAddress &&
+    $('send-to').value.trim() === params.toAddress && kasToSompi($('send-amount').value).toString() === params.amountSompi;
   const box = $('send-preview');
   box.hidden = false;
   box.innerHTML = '';
   const hero = document.createElement('div');
   hero.className = 'send-review-hero';
   const kicker = document.createElement('span');
-  kicker.textContent = 'You are sending';
+  const self = [address, preview.from].some(a => a.toLowerCase() === preview.to.toLowerCase());
+  kicker.textContent = self ? 'Moving within this wallet · Mainnet' : 'You are sending · Mainnet';
   const amount = document.createElement('strong');
   amount.textContent = `${sompiInputValue(preview.amountSompi)} KAS`;
   const recipient = document.createElement('code');
@@ -1199,14 +1305,17 @@ function renderSendPreview(params, preview) {
   const dl = document.createElement('dl');
   const row = (parent, k, v) => { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; parent.append(dt, dd); };
   row(dl, 'Network fee', `${sompiInputValue(preview.totalFeeSompi)} KAS`);
-  row(dl, 'Total debit', `${sompiInputValue(preview.totalDebitSompi)} KAS`);
+  if (!self) row(dl, 'Total debit', `${sompiInputValue(preview.totalDebitSompi)} KAS`);
+  row(dl, 'Change back', `${sompiInputValue(preview.changeSompi)} KAS`);
   const technical = document.createElement('details');
   technical.className = 'preview-technical';
   const summary = document.createElement('summary');
   summary.textContent = 'Transaction details';
   const technicalList = document.createElement('dl');
   row(technicalList, 'Selected input total', `${sompiInputValue(preview.totalInSompi)} KAS`);
-  row(technicalList, 'Change back', `${sompiInputValue(preview.changeSompi)} KAS`);
+  row(technicalList, 'Wallet address', address);
+  row(technicalList, 'Inputs', String(preview.inputs.length));
+  if (preview.outputs?.[1]) row(technicalList, 'Change address', preview.outputs[1].address);
   if (preview.foldedDustSompi !== '0') row(technicalList, 'Dust folded into fee', `${preview.foldedDustSompi} sompi`);
   technical.append(summary, technicalList);
   box.append(hero, dl, technical);
@@ -1219,7 +1328,11 @@ function renderSendPreview(params, preview) {
   actions.className = 'preview-actions';
   actions.append(cancel, confirm);
   box.append(actions);
-  cancel.onclick = () => { box.hidden = true; $('send-form').hidden = false; };
+  cancel.onclick = () => {
+    if (cancel.disabled || token !== sendVersion) return;
+    resetSend(false);
+    $('send-amount').focus();
+  };
   $('send-form').hidden = true;
   const contact = contactName(readAddressBook(), preview.to);
   if (contact) {
@@ -1228,10 +1341,27 @@ function renderSendPreview(params, preview) {
     named.textContent = contact;
     hero.append(named);
   }
-  requestAnimationFrame(() => box.scrollIntoView({ block: 'start', behavior: 'auto' }));
+  const result = document.createElement('p');
+  result.setAttribute('role', 'status');
+  result.className = 'tx-status';
+  result.hidden = true;
+  box.insertBefore(result, actions);
+  box.tabIndex = -1;
+  box.setAttribute('aria-label', 'Review payment');
+  box.setAttribute('role', 'region');
+  requestAnimationFrame(() => {
+    if (token !== sendVersion || box.hidden) return;
+    box.focus({ preventScroll: true });
+    box.scrollIntoView({ block: 'start', behavior: 'auto' });
+  });
+  const active = () => token === sendVersion && confirm.isConnected && !box.hidden;
   confirm.onclick = async () => {
+    if (confirm.disabled || !active()) return;
     clearError();
-    confirm.disabled = true;
+    cancel.disabled = confirm.disabled = true;
+    result.hidden = false;
+    result.textContent = 'Checking your wallet and payment…';
+    let signingStarted = false;
     try {
       const intent = {
         origin: globalThis.location.origin,
@@ -1242,39 +1372,68 @@ function renderSendPreview(params, preview) {
       const inputKey = hostedInputKey(preview.inputs);
       dapp.transactionJournal.assertReady();
       dapp.assertTopLevelApproval();
-      const txid = await dapp.transactionJournal.submit({
+      const txid = await boundedWalletAction((signal, expiresAt) => dapp.transactionJournal.submit({
         intent,
         inputKey,
-        // The final expiry/vault check must happen before ANY keyring call that touches activity.
-        // Rebuild and sign inside one wallet-identity critical section so clicking an old preview
-        // cannot refresh its own idle deadline and sign after auto-lock should have won.
+        // A storage lock can resolve after the UI timeout or a wallet switch.
+        // Revoke permission before that late callback could touch the signer.
         sign: () => kr.withCurrentWallet(() => {
+          if (signal.aborted || Date.now() >= expiresAt || !active() || !unchanged()) {
+            throw new Error('The payment review expired or changed. Review it again.');
+          }
+          dapp.assertTopLevelApproval();
           const rebuiltPreview = kr.buildSend(params).preview;
           assertSendPreviewUnchanged(preview, rebuiltPreview);
+          signingStarted = true;
+          result.textContent = 'Signing and submitting to the node…';
           return kr.confirmSend(params);
         }),
-      });
-      box.innerHTML = '';
-      finishedTx(box, 'Sent', txid);
+      }), 45000);
+      if (!active()) return;
+      box.replaceChildren();
+      finishedTx(box, signingStarted ? 'Payment submitted' : 'Previous transaction recovered', txid);
       const again = document.createElement('button');
       again.type = 'button';
       again.textContent = 'New send';
       again.onclick = () => {
-        box.hidden = true;
-        box.innerHTML = '';
-        $('send-form').reset();
-        $('send-form').hidden = false;
+        resetSend();
         paintSendContacts();
+        $('send-to').focus();
       };
       box.append(again);
-      const nowAddress = (await kr.getState()).address;
-      loadBalance(nowAddress);
-      void loadHistory(nowAddress, { quiet: true });
-    } catch (e) {
-      confirm.disabled = !!e?.outcomeUnknown || !!e?.acceptedReceipt;
-      const state = await kr.getState().catch(() => null);
-      if (state?.locked) await refresh({ state, preserveError: true });
-      showError(e);
+      void loadBalance(address);
+      void loadHistory(address, { quiet: true });
+    } catch (error) {
+      if (!active()) return;
+      // Do not turn a lost response into a second signature or a success.
+      const uncertain = error?.outcomeUnknown || (error?.walletTimeout && signingStarted);
+      const receipt = uncertain || error?.acceptedReceipt;
+      result.textContent = uncertain
+        ? 'Payment outcome unknown. Check Transaction recovery and the explorer before sending again.'
+        : error?.acceptedReceipt ? 'An existing receipt matches this payment. Check Transaction recovery.'
+        : error.message;
+      if (receipt && /^[0-9a-f]{64}$/.test(error.txid)) {
+        const link = document.createElement('a');
+        link.href = `https://explorer.kaspa.org/txs/${error.txid}`;
+        link.target = '_blank';
+        link.rel = 'noreferrer';
+        link.textContent = 'Check transaction';
+        result.append(' ', link);
+      }
+      cancel.disabled = false;
+      cancel.textContent = receipt ? 'Close' : 'Edit';
+      if (receipt) {
+        kicker.textContent = uncertain ? 'Check payment status' : 'Existing receipt';
+        actions.classList.add('single-action');
+        cancel.onclick = () => resetSend();
+      }
+      confirm.textContent = receipt ? 'Check status' : 'Review required';
+      if (receipt) confirm.hidden = true;
+      if (!receipt) showError(error);
+      result.scrollIntoView({ block: 'nearest' });
+      void kr.getState().then(state => {
+        if (active() && (state.locked || state.address !== address)) void refresh({ state, preserveError: true });
+      }).catch(() => {});
     }
   };
 }
@@ -1378,7 +1537,7 @@ function renderCovPreview(input, preview) {
         sign: () => kr.withCurrentWallet(() => kr.covenantRedeem(input)),
       });
       box.innerHTML = '';
-      finishedTx(box, 'Covenant redeemed', txid);
+      finishedTx(box, 'Covenant claim submitted', txid);
     } catch (e) { confirm.disabled = !!e?.outcomeUnknown || !!e?.acceptedReceipt; showError(e); }
   };
 }
@@ -1403,25 +1562,39 @@ function finishedTx(box, label, txid) {
   void trackTxStatus(txid, status);
 }
 
-// gb3wallet: after a send, read the public Kaspa API until the transaction is accepted, then show
-// how many blue blocks sit on top of it. Read only; stops after about two minutes or ten blocks.
+// Track the exact transaction. A node receipt does not prove chain acceptance.
+// Stop after two minutes, including suspended tabs and unanswered requests.
 async function trackTxStatus(txid, el) {
   const base = publicApiBaseFor('mainnet');
+  const end = Date.now() + 120000;
+  const read = async (path, signal) => {
+    const response = await fetch(base + path, { signal, cache: 'no-store' });
+    if (!response.ok) throw new Error('Status unavailable');
+    return response.json();
+  };
   for (let i = 0; i < 40 && el.isConnected; i++) {
-    await new Promise((r) => setTimeout(r, i ? 3000 : 1500));
+    await new Promise(resolve => setTimeout(resolve, i ? 3000 : 1500));
+    if (!el.isConnected || Date.now() >= end) break;
     try {
-      const r = await fetch(`${base}/transactions/${encodeURIComponent(txid)}?resolve_previous_outpoints=no`);
-      if (!r.ok) continue;
-      const tx = await r.json();
-      if (!tx?.is_accepted || !tx.accepting_block_blue_score) { el.textContent = 'In the network. Waiting for it to be accepted.'; continue; }
-      const v = await fetch(`${base}/info/virtual-chain-blue-score`).then((x) => (x.ok ? x.json() : null)).catch(() => null);
-      const depth = v?.blueScore ? Math.max(0, Number(v.blueScore) - Number(tx.accepting_block_blue_score)) : 0;
-      el.dataset.level = 'ok';
-      el.textContent = depth >= 10 ? 'Confirmed. 10 or more blocks on top.' : `Accepted. ${depth} ${depth === 1 ? 'block' : 'blocks'} on top so far.`;
-      if (depth >= 10) { void refreshAfterTx(); return; }
-    } catch { /* keep trying quietly */ }
+      const status = await boundedWalletAction(async signal => {
+        const tx = await read(`/transactions/${encodeURIComponent(txid)}?resolve_previous_outpoints=no`, signal);
+        if (!acceptanceStatus(txid, tx)) return null;
+        const tip = await read('/info/virtual-chain-blue-score', signal).catch(() => null);
+        return acceptanceStatus(txid, tx, tip);
+      }, Math.min(8000, end - Date.now()));
+      if (!el.isConnected) return;
+      el.dataset.level = status ? 'ok' : '';
+      el.textContent = status?.text || 'Waiting for verified acceptance.';
+      if (status?.advanced) { void refreshAfterTx(); return; }
+    } catch {
+      el.dataset.level = '';
+      el.textContent = 'Checking the latest transaction status…';
+    }
   }
-  if (el.isConnected && !el.dataset.level) el.textContent = 'Still waiting. Check the explorer link below.';
+  if (el.isConnected) {
+    el.dataset.level = '';
+    el.textContent = 'Automatic checks ended. See the latest status in the explorer.';
+  }
 }
 async function refreshAfterTx() {
   try { const st = await kr.getState(); if (st.address) await loadBalance(st.address, { quiet: true }); } catch { /* locked */ }
@@ -1438,7 +1611,7 @@ let historyLoadingFor = '';
 // was still in flight, and the older result then painted under the new address. Each load now
 // takes a token; only the newest load for the current address may paint.
 async function loadHistory(address, { quiet = false } = {}) {
-  if (!address) return;
+  if (!address || address !== balanceAddress) return false;
   if (historyLoading && historyLoadingFor === address && quiet) return;
   const token = ++historyToken;
   historyLoading = true;
@@ -1451,19 +1624,27 @@ async function loadHistory(address, { quiet = false } = {}) {
   }
   try {
     const base = publicApiBaseFor('mainnet');
-    const url = `${base}/addresses/${encodeURIComponent(address)}/full-transactions?limit=${historyLimit}&resolve_previous_outpoints=light`;
-    const res = await fetch(url);
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    // Classify against every address this wallet spends from, so a move between them reads as
-    // a move within the wallet rather than a payment out.
-    let mine = [address];
-    try { mine = [...new Set([address, ...(await kr.spendAddresses())])]; } catch { /* locked: receive address only */ }
-    const rows = historyRows(await res.json(), mine);
+    const limit = historyLimit;
+    const { rows, more } = await boundedWalletAction(async signal => {
+      const state = await kr.getState();
+      if (state.locked || state.address !== address) throw new Error('Wallet changed.');
+      const mine = [...new Set([address, state.kip22Address].filter(Boolean))];
+      const pages = await Promise.all(mine.map(async coinAddress => {
+        const url = `${base}/addresses/${encodeURIComponent(coinAddress)}/full-transactions?limit=${limit}&resolve_previous_outpoints=light`;
+        const res = await fetch(url, { signal, cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        return parseActivity(await res.text());
+      }));
+      return { rows: historyRows(pages.flat(), mine), more: pages.some(page => page.length >= limit) };
+    });
     if (token !== historyToken || historyAddress !== address) return;
-    paintHistory(rows, address);
+    paintHistory(rows, address, more);
+    return true;
   } catch {
     if (token !== historyToken || historyAddress !== address) return;
-    if (!list.querySelector('.activity-row')) historyUnavailable(list, address);
+    $('history-more').hidden = true;
+    historyUnavailable(list, address);
+    return false;
   } finally {
     if (token === historyToken) { historyLoading = false; historyLoadingFor = ''; }
   }
@@ -1488,7 +1669,7 @@ function historyUnavailable(list, address) {
   const title = document.createElement('strong');
   title.textContent = 'Activity could not load';
   const body = document.createElement('p');
-  body.textContent = 'The public Kaspa node did not answer. Your balance above is still current.';
+  body.textContent = 'Recent transactions could not be verified. Try again or check the explorer.';
   const actions = document.createElement('div');
   actions.className = 'empty-actions';
   const retry = document.createElement('button');
@@ -1548,7 +1729,7 @@ function historyEmpty(list, address) {
   list.append(box);
 }
 
-function paintHistory(rows, address) {
+function paintHistory(rows, address, more) {
   const list = $('history-list');
   list.replaceChildren();
   if (!rows.length) {
@@ -1596,7 +1777,7 @@ function paintHistory(rows, address) {
     row.append(icon, copy, side, chevron);
     list.append(row);
   }
-  $('history-more').hidden = rows.length < historyLimit || historyLimit >= 500;
+  $('history-more').hidden = !more || historyLimit >= 500;
   $('history-more').onclick = () => {
     historyLimit = Math.min(500, historyLimit + 30);
     void loadHistory(address);
@@ -1624,8 +1805,9 @@ function paintSendContacts() {
     chip.dataset.initial = (entry.name.trim().charAt(0) || 'K').toUpperCase();
     chip.title = entry.address;
     chip.onclick = () => {
+      if ($('send-form').hidden) return showError(new Error('Finish or cancel the current payment first.'));
       $('send-to').value = entry.address;
-      syncSendContact();
+      $('send-to').dispatchEvent(new Event('input', { bubbles: true }));
       $('send-amount').focus({ preventScroll: true });
     };
     chips.append(chip);
@@ -1665,8 +1847,9 @@ function renderAddressBook() {
     send.textContent = 'Send';
     send.onclick = () => {
       activateWalletView('send', { scroll: true });
+      if ($('send-form').hidden) return showError(new Error('Finish or cancel the current payment first.'));
       $('send-to').value = entry.address;
-      syncSendContact();
+      $('send-to').dispatchEvent(new Event('input', { bubbles: true }));
       setTimeout(() => $('send-amount').focus({ preventScroll: true }), 120);
     };
     const remove = document.createElement('button');
@@ -1758,12 +1941,11 @@ $('combine-coins').onclick = async () => {
   try {
     const state = await kr.getState();
     activateWalletView('send', { scroll: true });
-    $('send-preview').hidden = true;
-    $('send-form').hidden = false;
+    if ($('send-form').hidden) throw new Error('Finish or cancel the current payment first.');
+    if (state.locked || state.address !== balanceAddress) throw new Error('The active wallet changed.');
     $('send-to').value = state.address;
-    syncSendContact();
+    $('send-to').dispatchEvent(new Event('input', { bubbles: true }));
     $('send-max').click();
-    $('wallet-action-status').textContent = 'Your whole balance is filled in, sent back to this address. Press Review to check the fee.';
   } catch (error) { showError(error); }
 };
 

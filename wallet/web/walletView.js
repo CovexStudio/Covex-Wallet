@@ -56,51 +56,87 @@ export function isKaspaAddress(address) {
   }
 }
 
-/**
- * Rows for the history list from the public node's full-transactions answer (read with
- * resolve_previous_outpoints=light). Net is outputs to this wallet minus inputs from it.
- */
+function exactUint(value) {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return null;
+  if (!['number', 'string', 'bigint'].includes(typeof value) || !/^\d{1,20}$/.test(String(value))) return null;
+  const n = BigInt(value);
+  return n <= 0xffffffffffffffffn ? n : null;
+}
+
+// A recent browser can supply the original JSON token. Older engines must
+// reject unsafe numbers instead of displaying a silently rounded debit.
+export function parseActivity(text) {
+  const data = JSON.parse(text, (_key, value, context) =>
+    typeof value === 'number' && !Number.isSafeInteger(value) && context?.source ? context.source : value);
+  if (!Array.isArray(data)) throw new Error('The activity service did not return a transaction list.');
+  return data;
+}
+
+export function acceptanceStatus(txid, tx, virtual) {
+  if (!/^[\da-f]{64}$/.test(txid) || String(tx?.transaction_id).toLowerCase() !== txid ||
+      tx.is_accepted !== true) return null;
+  const accepted = exactUint(tx.accepting_block_blue_score);
+  const current = exactUint(virtual?.blueScore);
+  if (!accepted || !current || current < accepted) return { advanced: false, text: 'Accepted. Waiting for the latest blue score.' };
+  const delta = current - accepted;
+  return { advanced: delta >= 10n, text: `Accepted. Blue score has advanced by ${delta}.` };
+}
+
+/** The node can list the same transaction for both owned addresses. A
+ * payment is one debit even if it spends both public and hidden-key coins. */
 export function historyRows(transactions, myAddresses) {
   const mine = new Set((myAddresses || []).filter(Boolean));
-  const list = Array.isArray(transactions) ? transactions : [];
-  const rows = [];
-  for (const tx of list) {
-    if (!tx || typeof tx !== 'object') continue;
-    const txid = String(tx.transaction_id || '').toLowerCase();
+  const rows = new Map();
+  function amount(raw) {
+    const value = exactUint(raw);
+    if (value === null) throw new Error('Activity contains an imprecise or missing amount.');
+    return value;
+  }
+  for (const tx of Array.isArray(transactions) ? transactions : []) {
+    const txid = String(tx?.transaction_id || '').toLowerCase();
     if (!/^[0-9a-f]{64}$/.test(txid)) continue;
+    const inputs = tx.inputs ?? [];
+    const outputs = tx.outputs;
+    if (!Array.isArray(inputs) || !Array.isArray(outputs)) throw new Error('Incomplete activity.');
     let fromMe = 0n;
     let toMe = 0n;
     let toOthers = 0n;
-    let counterparty = '';
-    for (const input of Array.isArray(tx.inputs) ? tx.inputs : []) {
-      if (mine.has(input?.previous_outpoint_address)) fromMe += toBigInt(input.previous_outpoint_amount);
-      else if (!counterparty && input?.previous_outpoint_address) counterparty = String(input.previous_outpoint_address);
+    const senders = new Set();
+    const recipients = new Set();
+    for (const input of inputs) {
+      if (mine.has(input?.previous_outpoint_address)) fromMe += amount(input.previous_outpoint_amount);
+      else senders.add(input?.previous_outpoint_address);
     }
-    for (const output of Array.isArray(tx.outputs) ? tx.outputs : []) {
+    for (const output of outputs) {
       const address = output?.script_public_key_address;
-      if (mine.has(address)) toMe += toBigInt(output.amount);
+      if (mine.has(address)) toMe += amount(output.amount);
       else {
-        toOthers += toBigInt(output?.amount);
-        if (fromMe > 0n && address) counterparty = String(address);
+        toOthers += amount(output?.amount);
+        recipients.add(address);
       }
     }
+    if (!fromMe && !toMe) continue;
     const net = toMe - fromMe;
     const direction = fromMe === 0n ? 'in' : (toOthers === 0n ? 'self' : 'out');
-    const outputs = Array.isArray(tx.outputs) ? tx.outputs : [];
-    const covenant = outputs.some((o) => o?.covenant_id) || [...(tx.inputs || [])].some((i) => String(i?.previous_outpoint_address || '').startsWith('kaspa:p'))
-      || outputs.some((o) => String(o?.script_public_key_address || '').startsWith('kaspa:p'));
-    rows.push({
+    // Multiple external outputs may be different recipients or a payee
+    // and a script. Never pick the last one as a Send again destination.
+    const parties = direction === 'out' ? recipients : senders;
+    const row = {
       txid,
       timeMs: Number(tx.accepting_block_time || tx.block_time || 0) || 0,
       accepted: tx.is_accepted === true,
       direction,
-      covenant,
+      covenant: outputs.some(o => o?.covenant_id) || inputs.some(i => i?.previous_outpoint_covenant_id),
       netSompi: net.toString(),
-      counterparty: direction === 'self' ? '' : counterparty,
-    });
+      counterparty: direction === 'self' || parties.size !== 1 ? '' : String([...parties][0] || ''),
+    };
+    const seen = rows.get(txid);
+    if (seen && (seen.netSompi !== row.netSompi || seen.accepted !== row.accepted || seen.counterparty !== row.counterparty)) {
+      throw new Error('The activity records disagree. Refresh to check again.');
+    }
+    rows.set(txid, row);
   }
-  rows.sort((a, b) => b.timeMs - a.timeMs);
-  return rows;
+  return [...rows.values()].sort((a, b) => b.timeMs - a.timeMs);
 }
 
 export function historyTitle(row) {

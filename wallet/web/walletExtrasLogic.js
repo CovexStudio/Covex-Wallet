@@ -21,6 +21,9 @@ export function parsePaymentText(raw) {
   if (query) {
     const params = new URLSearchParams(query);
     const a = (params.get('amount') || '').trim();
+    if (params.getAll('amount').length > 1 || (params.has('amount') && !a) || text.split('?').length > 2) {
+      return { error: 'Check the amount in the payment link. Use one positive amount.' };
+    }
     if (a) {
       if (!/^\d{1,11}(\.\d{1,8})?$/.test(a) || /^0+(\.0+)?$/.test(a)) return { error: 'The amount in that payment link is not valid.' };
       amount = a;

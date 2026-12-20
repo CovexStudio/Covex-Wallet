@@ -198,7 +198,7 @@ function readReplay(session) {
  *  this tab, so the same request made again here gets it at once. */
 export function consumeUrlReturn(host = typeof window !== 'undefined' ? window : null) {
   if (!host || !host.location) return null;
-  let hash = '';
+  let hash;
   try { hash = String(host.location.hash || ''); } catch { return null; }
   const res = parseUrlReturnHash(hash);
   if (!res) return null;
@@ -570,7 +570,6 @@ export function createHostedWalletConnection(cfg) {
   let promptEl = null;
   let promptTitleEl = null;
   let promptTextEl = null;
-  let promptSiteEl = null;
   let promptAddrEl = null;
   let promptType = null;
   let prepareCancelledAt = 0;
@@ -674,7 +673,6 @@ export function createHostedWalletConnection(cfg) {
     promptEl = null;
     promptTitleEl = null;
     promptTextEl = null;
-    promptSiteEl = null;
     promptAddrEl = null;
   }
 
@@ -786,7 +784,6 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       promptEl = overlay;
       promptTitleEl = title;
       promptTextEl = text;
-      promptSiteEl = site;
       promptAddrEl = addr;
     }
     promptType = type;
@@ -1251,7 +1248,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     }
     const nonce = randomNonceHex(host);
     const id = randomRequestId();
-    let href = '';
+    let href;
     try { href = String(host.location.href || ''); } catch { href = ''; }
     const cut = href.indexOf('#');
     const base = cut >= 0 ? href.slice(0, cut) : href;
@@ -1296,7 +1293,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       const onStorage = (ev) => {
         if (Date.now() >= deadline) { finish({ ok: false, error: 'Wallet request timed out. Retry signing.' }); return; }
         if (!ev || ev.key !== URL_RESULT_PREFIX + nonce || !ev.newValue) return;
-        let r = null;
+        let r;
         try { r = JSON.parse(ev.newValue); } catch { return; }
         if (isUrlResponse(r, nonce) && r.id === id) finish(r);
       };
@@ -1351,7 +1348,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       };
       showApprovalPrompt(type);
       promptOpenOverride = () => {
-        let alreadyOpen = false;
+        let alreadyOpen;
         try { alreadyOpen = !!win && !win.closed; } catch { alreadyOpen = false; }
         if (alreadyOpen) { try { win.focus(); } catch { /* not focusable */ } return; }
         if (!openTab() && !goHere()) finish({ ok: false, error: 'Cannot open Covex Wallet. Allow browser storage and pop-ups, then retry.' });

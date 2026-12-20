@@ -88,7 +88,8 @@ export function mountWalletExtras(deps) {
   function paintSendFiat() {
     const out = $('send-fiat');
     if (!out) return;
-    const kas = kasNumberFromText($('send-amount')?.value || '');
+    const value = $('send-amount')?.value?.trim() || '';
+    const kas = /^\d+(?:\.\d{1,8})?$/.test(value) ? kasNumberFromText(value) : null;
     const text = price && kas ? usdText(kas, price) : '';
     out.textContent = text ? 'About ' + text : '';
     out.hidden = !text;
@@ -131,11 +132,18 @@ export function mountWalletExtras(deps) {
   if (switchName) { paintAvatar(); new MutationObserver(paintAvatar).observe(switchName, { childList: true, characterData: true, subtree: true }); }
 
   // ── Payment links on paste, and Scan ─────────────────────────────────────
+  function currentForm() {
+    const before = [$('send-to').value, $('send-amount').value, $('address').dataset.full];
+    return () => !$('send-form').hidden && before[0] === $('send-to').value && before[1] === $('send-amount').value &&
+      before[2] === $('address').dataset.full;
+  }
   function applyPaymentText(text) {
     const parsed = parsePaymentText(text);
     if (parsed.error) throw new Error(parsed.error);
+    if ($('send-form').hidden) return;
     $('send-to').value = parsed.address;
-    if (parsed.amount) $('send-amount').value = parsed.amount;
+    $('send-to').dispatchEvent(new Event('input', { bubbles: true }));
+    $('send-amount').value = parsed.amount;
     syncSendContact();
     paintSendFiat();
     (parsed.amount ? $('send-form')?.querySelector('button[type=submit]') : $('send-amount'))?.focus({ preventScroll: true });
@@ -145,9 +153,11 @@ export function mountWalletExtras(deps) {
   if (paste) paste.onclick = async () => {
     clearError();
     try {
+      const current = currentForm();
       const text = (await navigator.clipboard.readText()).trim();
+      if (!current()) return;
       const parsed = parsePaymentText(text);
-      if (parsed.error) { $('send-to').value = text; syncSendContact(); $('send-to').focus({ preventScroll: true }); return; }
+      if (parsed.error) throw new Error(parsed.error);
       applyPaymentText(text);
       if (parsed.amount) showToast('Address and amount filled');
     } catch (error) { showError(error); }
@@ -165,9 +175,11 @@ export function mountWalletExtras(deps) {
       const file = picker.files && picker.files[0];
       if (!file) return;
       try {
+        const current = currentForm();
         const bitmap = await createImageBitmap(file);
         const detector = new globalThis.BarcodeDetector({ formats: ['qr_code'] });
-        const codes = await detector.detect(bitmap);
+        const codes = await detector.detect(bitmap).finally(() => bitmap.close());
+        if (!current()) return;
         const raw = codes && codes[0] && codes[0].rawValue;
         if (!raw) throw new Error('No QR code found in that picture. Try again closer, with the whole code in view.');
         applyPaymentText(raw);
@@ -222,6 +234,7 @@ export function mountWalletExtras(deps) {
     const fiatLine = price ? el('p', 'tx-fiat', usdText(kas, price) + ' at today\u2019s price') : null;
     const list = el('div', 'tx-list');
     const accepted = d.accepted === '1';
+    if (d.dir !== 'in') list.append(textRow('Amount shown', 'Net wallet change'));
     list.append(textRow('Status', accepted ? 'Accepted by the network' : 'Pending', accepted ? 'is-ok' : 'is-pending'));
     const t = Number(d.time || 0);
     if (t) list.append(textRow('Time', new Date(t).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })));
@@ -240,14 +253,18 @@ export function mountWalletExtras(deps) {
     explorer.href = 'https://explorer.kaspa.org/txs/' + d.txid;
     explorer.target = '_blank'; explorer.rel = 'noreferrer';
     explorer.append(el('span', '', 'View on the explorer'), icon(ICONS.external, 16));
-    if (cp && d.dir !== 'self') {
+    if (cp && accepted && d.dir !== 'self' && !$('send-form').hidden) {
       const again = el('button', 'tx-action is-primary');
       again.type = 'button';
       again.append(icon(ICONS.send, 16), el('span', '', d.dir === 'in' ? 'Send to this address' : 'Send again'));
       again.onclick = () => {
         sheet.close();
         openView('send');
-        $('send-to').value = cp; syncSendContact();
+        if ($('send-form').hidden) return;
+        $('send-to').value = cp;
+        $('send-amount').value = '';
+        $('send-to').dispatchEvent(new Event('input', { bubbles: true }));
+        paintSendFiat();
         setTimeout(() => $('send-amount')?.focus({ preventScroll: true }), 140);
       };
       actions.append(again);
