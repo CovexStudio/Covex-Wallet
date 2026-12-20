@@ -11,7 +11,7 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 
 ## Read your account on Covex
 
-Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. On phones the button shows the logo and balance. Open the account menu below it for the full reading and address. Use the close button or Escape to return to the page. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
+Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. On desktop, the button shows both ends of the address. On phones it shows the logo and balance. Open the menu to read or select the entire address. **Copy** copies every character, including the network prefix. Compare the complete address and network in the signing review. Use Close or Escape to return to the page. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
 
 **Refresh balance** requests a new reading. The hosted connection shows the address total. Pending payments and reserved inputs can reduce spendable funds. Check the wallet review before approving.
 
