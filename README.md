@@ -17,6 +17,12 @@ Use [Build](https://covex.studio/build) to write or import the covenant and test
 
 For supported funding flows, Covex can open Studio when the node accepts the transaction and its ID matches. Confirmation can still be pending. If the screen closes, check the existing transaction and [My Covenants](https://covex.studio/studio/my-covenants) before considering another payment. Publishing the interface is a separate action.
 
+## Spend an existing output
+
+[Build → Spend](https://covex.studio/build?mode=spend) can read a [public spend record](https://github.com/CovexStudio/Covex/blob/main/docs/external-projects.md). Its saved outpoint, script and conditions are references. Compare them with an independent record of the current output before approving a transaction. Importing the file grants no wallet access.
+
+For shared approvals, follow [Co-sign](https://github.com/CovexStudio/Covex/blob/main/docs/cosign.md). Keep signatures and private unlocking data separate from the public record. The [offline recovery ZIP](https://github.com/CovexStudio/covex-recovery/blob/main/docs/offline-kit.md) uses the original supported Logic or Co-sign file and a separate signer.
+
 ## Before you approve
 
 | Request | What to check |
