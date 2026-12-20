@@ -173,9 +173,17 @@ export async function fetchAddressBalanceSompi(address, network, signal, opts = 
  * and the caller must show it as unknown. Throws when a chunk could not be read at all.
  */
 export async function fetchAddressBalancesSompi(addresses, network, signal, opts = {}) {
-  const list = Array.from(new Set((addresses || []).filter(Boolean)));
-  if (list.length === 0) return {};
+  const requested = new Set((addresses || []).filter(Boolean));
+  if (!requested.size) return {};
   if (!PUBLIC_API[network]) throw new Error('No public node for this network.');
+  // The crawler can identify a transaction without finding a script address.
+  // Its reference stays in discovery, but sending it to the node rejects the
+  // whole batch. Omit it from the answer so its balance remains unknown.
+  for (const address of requested) {
+    if (/^covenant_ref:/i.test(address)) requested.delete(address);
+  }
+  const list = [...requested];
+  if (!list.length) return {};
   const fetchImpl = opts.fetchImpl;
   const chunks = [];
   for (let i = 0; i < list.length; i += BATCH_MAX_ADDRESSES) chunks.push(list.slice(i, i + BATCH_MAX_ADDRESSES));
@@ -196,7 +204,7 @@ export async function fetchAddressBalancesSompi(addresses, network, signal, opts
   for (const j of answers) {
     const rows = Array.isArray(j?.balances) ? j.balances : [];
     for (const row of rows) {
-      if (!row || typeof row.address !== 'string') continue;
+      if (!row || typeof row.address !== 'string' || !requested.has(row.address)) continue;
       let sompi;
       try { sompi = parseBalance(row); } catch { continue; }
       out[row.address] = sompi;
