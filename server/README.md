@@ -9,30 +9,29 @@ Both paths call `issueLicense(address, rail)` and bind a 30-day license to that 
 
 The wallet asks `GET /api/license?address=…` after payment and stores the token.
 
-## Environment
+## Configuration
 
-| Var | Meaning |
-|---|---|
-| `COVEX_PRO_LICENSE_KEY` | 32-byte ed25519 private key, hex. Pin the matching public half in `src/core/entitlement.js`. Unset means issuing is off. Tests draw one with `@noble/curves`. A production key comes from the environment. |
-| `COVEX_PRO_STORE` | JSON license store. Default `/var/lib/covex-pro/licenses.json`. |
-| `COVEX_STRIPE_WEBHOOK_SECRET` | Stripe webhook signing secret. Empty means the card route is off. |
-| `COVEX_PRO_INTERNAL_SECRET` | Shared secret the Rust backend sends as `x-covex-internal`. |
-| `PORT` | Listen port. Default 8790, bound to 127.0.0.1. |
+The [HTTP handler](index.js) reads configuration from its environment. Keep the licensing key, webhook secret and internal service credentials out of source, logs and public reports. The licensing key is independent of every Kaspa wallet key.
 
-Secrets come from the environment. None are in git.
+| Variable | Purpose |
+| --- | --- |
+| `COVEX_PRO_LICENSE_KEY` | Ed25519 license signing key. Without it, issuance is disabled. See the [verifier](../src/core/entitlement.js) for the corresponding public key. |
+| `COVEX_PRO_STORE` | Location of the private license store |
+| `COVEX_STRIPE_WEBHOOK_SECRET` | Verifies webhook requests. An absent secret disables the card path. |
+| `COVEX_PRO_INTERNAL_SECRET` | Authenticates internal grants |
+| `PORT` | Local listener port |
 
-## Run
+Keep test checkout disabled outside isolated tests. The test handler can issue a license without evidence of payment.
 
-```bash
-node server/index.js
+## Isolated tests
+
+Use [the shared Node.js 22 tooling](../README.md#build-and-test) with sibling checkouts. From the Covex-Wallet root on Linux, copy the modules into a private temporary directory and use the pinned dependencies from Covex.
+
+```sh
+scratch="$(mktemp -d)"
+cp -R server src "$scratch/"
+ln -s "$PWD/../Covex/frontend/node_modules" "$scratch/node_modules"
+(cd "$scratch" && node_modules/.bin/vitest run server)
 ```
 
-Set the variables above before starting. A systemd unit on the host reads them from an env file mode `0600`.
-
-The hosted wallet nginx sends `/api/` to `127.0.0.1:8790`. Address reads under `/api/address/` and `/api/addresses/` go to the public Kaspa API. Everything else is the built wallet.
-
-## Tests
-
-`npx vitest run server`
-
-The issuer mints a token the wallet's own checker accepts. Issuing stays off without a key. Stripe signatures reject a wrong secret, a changed body, and a replay.
+[The tests](__tests__/licensing.test.js) create disposable identities and a local listener. They cover issuance, missing configuration, altered webhook data and replay. No production service or transaction is required.

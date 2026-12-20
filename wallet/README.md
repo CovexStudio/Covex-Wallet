@@ -1,16 +1,12 @@
-# Wallet surface
+# Wallet interfaces
 
-Two programs share one keyring.
+The [hosted wallet](web/) and [browser extension](extension/) use the same [wallet core](../frontend/src/wallet/core/). They keep separate encrypted vaults and permissions. Connecting one does not authorize the other.
 
-- `web/` is https://wallet.covex.studio. The encrypted vault lives on that origin, which covex.studio cannot read.
-- `extension/` is the browser extension. Same session keyring, same spend code.
+| Interface | Application entry point | Where to review |
+| --- | --- | --- |
+| [Hosted wallet](https://wallet.covex.studio) | [Hosted provider](../frontend/src/wallet/hosted/hostedProvider.js) | Top-level wallet tab or window |
+| [Extension](extension/) | [Injected provider](../frontend/src/wallet/ext/providerShape.js) | Extension approval screen |
 
-Both import `frontend/src/wallet`. That library is the derivation, the encrypted vault, the sighash, and the hosted-wallet protocol. There is one implementation, so the site and the wallet cannot drift apart on a signature.
+Use [the build guide](https://github.com/CovexStudio/Covex-Wallet#build-and-test) with sibling checkouts. Run the wallet build commands from `Covex/frontend`. Compare the runtime files and generated artifacts before using a wallet build with the site.
 
-Build the hosted wallet from `frontend/`:
-
-```bash
-npm run build:webwallet
-```
-
-A focused copy of this surface is also published as [Covex-Wallet](https://github.com/CovexStudio/Covex-Wallet).
+[Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md) · [Firefox Android candidate](extension/FIREFOX-ANDROID.md)

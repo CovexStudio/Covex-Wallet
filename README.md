@@ -3,11 +3,19 @@
   <img src="assets/guide/hero.svg" alt="Covex Wallet. The key stays on the device. Review a transaction before you sign." width="1200">
 </picture>
 
-**[Open Covex Wallet](https://wallet.covex.studio)** · [Build on Covex](https://covex.studio/sandbox) · [Integration guide](docs/index.md) · **[Covenant recovery](https://github.com/CovexStudio/covex-recovery)**
+**[Open Covex Wallet](https://wallet.covex.studio)** · [Build on Covex](https://covex.studio/build) · [Integration guide](docs/index.md) · **[Covenant recovery](https://github.com/CovexStudio/covex-recovery)**
 
 # Covex Wallet
 
 A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, send a payment and review covenant transactions. The [hosted wallet](wallet/web/) and [extension](wallet/extension/) share the signing code. Each stores its own encrypted vault on the device.
+
+## Funding a covenant
+
+**Build → Compile → Test → Fund → Studio → Design → Publish**
+
+Use [Build](https://covex.studio/build) to write or import the covenant and test its spending paths. In **Review & Fund**, compare the script, amount and change with the wallet review. Funding commits KAS to the selected output. A later refund is possible only if its conditions are met.
+
+For supported funding flows, Covex can open Studio when the node accepts the transaction and its ID matches. Confirmation can still be pending. If the screen closes, check the existing transaction and [My Covenants](https://covex.studio/studio/my-covenants) before considering another payment. Publishing the interface is a separate action.
 
 ## Before you approve
 
@@ -30,7 +38,7 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 
 *Setup and two views of a hosted approval. The localhost origin, public account and amounts belong to an isolated test. No funds moved. Select any screen to enlarge it.*
 
-**Keep your recovery words private.** A website asking to connect needs no phrase. If you hold a covenant, save its separate recovery kit and [verify both recovery files](https://github.com/CovexStudio/covex-recovery#save-and-verify). The kit describes a contract and cannot restore a wallet.
+**Keep your recovery words private.** A website asking to connect needs no phrase. If you hold a covenant, save its spending requirements and [verify the tools for your file](https://github.com/CovexStudio/covex-recovery#which-file-do-you-have). A spending kit cannot restore a wallet.
 
 ## What gets signed
 
@@ -79,7 +87,8 @@ Call `walletStatus(window.covex)` from your application. This eight-second budge
 | Inspect | `getAccounts`, `getNetwork`, `getBalance` | Reads authorized state |
 | Authorize a message | `signMessage` | Signs the displayed message under the requested format |
 | Add transaction signatures | `signPskt` | Returns a signed response to the caller |
-| Send KAS | `sendKaspa`, `sendKaspaWithNote` | Requests a payment that can reach mainnet |
+| Send KAS | `sendKaspa` | Requests a payment that can reach mainnet |
+| Send KAS with a public note | `sendKaspaWithNote` | Requires the hosted wallet and a compatible relay |
 
 The hosted wallet uses a top-level window or tab and rejects framed approvals. [Handle a return or lost reply](docs/signing.md#returning-to-the-app) according to the original request type. [Hosted messages](frontend/src/wallet/hosted/protocol.js) and [extension messages](frontend/src/wallet/ext/messages.js) have distinct formats.
 
@@ -104,9 +113,30 @@ npm run build:extension
 
 The outputs are `Covex/wallet/web/dist/` and `Covex/wallet/extension/dist/`. If parity fails, compare the two revisions before interpreting a build as the matching wallet release.
 
+### Compare the built wallets
+
+From `Covex/frontend`, run the extended check on two separate `main` checkouts with the same pinned dependencies. It builds each checkout from its own tracked wallet sources and shared helpers in temporary directories, leaving both checkouts’ `dist` folders untouched.
+
+```sh
+node scripts/check-wallet-parity.mjs --build
+```
+
+The check compares the hosted app, Chrome extension and Firefox Android extension byte for byte. It prints each JavaScript file’s SHA-256 and one digest per output directory. Each directory digest covers a sorted list of `sha256  relative/path` lines with LF endings. It does not cover ZIP headers or store signatures.
+
+The comparison uses `SOURCE_DATE_EPOCH=0` for the build timestamp and `COVEX_COMMIT_SHA=dev` unless supplied. For a release, use its Unix timestamp in seconds and the full commit ID recorded in the release metadata for both builds. Normal builds retain the current time when the epoch is unset. Compare hashes only for the same source, dependencies, environment and build metadata.
+
+## Source changes
+
+| Area | Integration impact |
+| --- | --- |
+| [Payment receipts](frontend/src/wallet/core/broadcast.js) | The returned ID must match the signed transaction. A lost or contradictory response requires reconciliation before another send. |
+| [Extension approvals](frontend/src/wallet/ext/workerRouter.js) | Check for interruption after a background restart. An earlier review cannot authorize a different request. |
+| [Hosted return](frontend/src/wallet/hosted/hostedProvider.js) | Recheck the request and active account after returning to the app. A successful connection alone gives no authority to spend. |
+| [Build comparison](#compare-the-built-wallets) | Align build metadata before comparing hosted, Chrome and Firefox Android files. A matching build does not establish a store release or physical device compatibility. |
+
 ## Release verification
 
-Read the [hosted build metadata](https://wallet.covex.studio/build-info.json). Compare its commit with the wallet source revision, its protocol version with the site's [build metadata](https://covex.studio/build-info.json), and its shell hash with the asset URLs loaded by your browser.
+Read the [hosted build metadata](https://wallet.covex.studio/build-info.json). Compare its `commit` with the wallet source revision. Check `protocol_version` against the [site build metadata](https://covex.studio/build-info.json) and compare `shell_hash` with the asset URLs loaded by your browser. If the site release records `wallet_commit`, check it against the wallet revision. The site and wallet use separate release revisions.
 
 With Playwright browsers installed, run the [isolated approval check](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/check-wallet-review.mjs) from `Covex/frontend`.
 

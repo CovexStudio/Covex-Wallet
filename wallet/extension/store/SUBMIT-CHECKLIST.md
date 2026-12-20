@@ -1,63 +1,25 @@
-# Covex Wallet - store submission checklist (owner-only)
+# Chrome extension submission checklist
 
-Submitting to the Chrome Web Store is owner-only: it needs the developer account (a one-time $5,
-under covexstudio@gmail.com) and the final publish click. An agent prepares everything up to that
-line; the steps below are yours.
+Store submission is an owner action. Keep the packaged extension private until its behavior, listing and disclosures have been reviewed.
 
-Do NOT submit until phase 3 has exited (the live mainnet covenant round in
-OWNER-PHASE-3-TUI-ROUND.md), because the listing advertises native covenant redeem, and that claim
-is only honest once the on-chain receipt exists. The hostile-critic review before a store release
-is mandatory (plan section 5) and is run against the packaged build, not just the source.
+## Verify the package
 
-## 1. Build and package the store zip
+Follow [Build and test](../../../README.md#build-and-test). With the matching dependencies and browser installed, run from `Covex/frontend`.
 
-From `frontend/`:
-
-```bash
+```sh
+npm run test:e2e:extension
 npm run pack:extension
 ```
 
-That runs `npm run build:extension` and then zips `wallet/extension/dist/` into
-`wallet/extension/covex-wallet-<version>.zip` (the version comes from manifest.json). The zip is
-gitignored; it is a build artifact, not source.
+The [packager](../pack.mjs) rebuilds the Chrome extension and writes a versioned ZIP under `Covex/wallet/extension/`. Check the archive against the intended [manifest](../manifest.json). Review the generated background worker, content relay, injected provider, popup files and icons. Verify that every executable asset is bundled locally.
 
-Sanity-check the zip before uploading:
+## Review the installed candidate
 
-- It contains `manifest.json`, `background.js`, `content.js`, `inject.js`, `popup.html`,
-  `popup.css`, `popup.js` and nothing else executable.
-- Every `.js` in it is a self-contained bundle (the build already refuses to emit a bundle
-  carrying an unexpected URL string literal; MV3's CSP forbids remote code regardless).
+- Use disposable identities in a clean browser profile with an isolated submission fixture. Check connection, refusal, expiry, wallet lock, worker interruption and account changes.
+- Compare the fee, inputs, recipient, change and signature coverage with the reviewed transaction. Verify returned signatures independently. Inspect recovery from an uncertain response before trying another payment.
+- Capture only synthetic or empty screens. Check that the [listing](LISTING.md) claims only capabilities supported by the packaged build. Obtain a separate review for any claim of live transaction support.
+- Keep the [Firefox Android candidate](../FIREFOX-ANDROID.md) separate. A Chrome test cannot establish mobile compatibility.
 
-## 2. Store listing
+## Before publishing
 
-Paste from `LISTING.md`: name, summary, detailed description, single purpose, per-permission
-justifications, the privacy-practices answers, and the privacy policy URL. Pick the category.
-
-Screenshots: capture the popup's create, wallet, and send-preview screens (1280x800 or
-640x400). The extension runs headless in the e2e harness; the popup renders at
-`chrome-extension://<id>/popup.html` when the unpacked `dist/` is loaded via
-chrome://extensions (Developer mode -> Load unpacked).
-
-## 3. Privacy policy
-
-The store will not publish a wallet extension without a privacy policy at a public URL. Host the
-reviewed `legal/WALLET-EXTENSION-PRIVACY-DRAFT.md` (after your legal sign-off) and use that URL in
-the listing.
-
-## 4. Name check
-
-Sanity-check "Covex Wallet" against existing marks before publishing (plan only-you queue item 5).
-
-## 5. After review
-
-Chrome Web Store review can take days and may come back with requests. Report the reason here and
-the loop/agent will address code or copy; the resubmit is yours.
-
-## What is already done for you
-
-- The extension builds to a self-contained, zero-remote-code MV3 bundle (`npm run build:extension`).
-- The listing copy, single-purpose statement, permission justifications, and data-use answers are
-  written and gate-checked (`LISTING.md`).
-- The privacy policy is drafted to match what the extension actually does
-  (`legal/WALLET-EXTENSION-PRIVACY-DRAFT.md`), pending your legal sign-off.
-- Permissions are already minimal: storage, alarms, one API host. No tabs, no history.
+Have the owner review the product name, support contact, public privacy policy, permissions and data handling. Recheck the store's current submission requirements against the actual candidate. Record the reviewed version, checksum and changes requested during review. Repeat the affected checks before resubmission.

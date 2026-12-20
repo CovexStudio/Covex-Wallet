@@ -1,91 +1,40 @@
-# Covex Wallet - Chrome Web Store listing copy
+# Covex Wallet extension listing draft
 
-The text to paste into the store's listing and privacy forms. Kept in the repo (and under the
-gates) so the words that go to the store are version-controlled and honesty-checked, not
-retyped from memory. Nothing here is submitted by an agent: submission is owner-only (see
-SUBMIT-CHECKLIST.md).
-
-Rule for editing: this file is scanned by the forbidden-names and banned-vocab gates like any
-other. Do not name another wallet or product; do not overclaim.
-
----
+This copy is for owner review. Recheck the packaged [manifest](../manifest.json), supported actions and privacy disclosures before any [store submission](SUBMIT-CHECKLIST.md).
 
 ## Name
 
 Covex Wallet
 
-## Summary (short, 132 chars max)
+## Summary
 
-Non-custodial Kaspa wallet with first-class covenants: create, import, send, and natively redeem
-P2SH covenants. Keys stay on your device.
+Review Kaspa mainnet transactions, send KAS and sign supported covenant actions. Keep control of your keys on this device.
 
-## Category
+## Description
 
-Suggested: Developer Tools (the covenant features are developer-oriented). Alternative: a general
-wallet/finance category if the store offers a closer fit at submission time.
+Create or restore a wallet in your browser. Check your receive address, inspect your balance and review the recipient and fee before sending KAS. Back up your recovery words offline before using the wallet. A local passphrase cannot restore a lost vault by itself.
 
-## Detailed description
+Compatible applications can request a connection through `window.covex`. Check the requesting site and active account in the extension. You decide whether to share a public account, sign a message or approve a transaction. A signed response can let the requesting application submit a spend.
 
-Covex Wallet is a non-custodial Kaspa wallet that runs entirely in your browser. Your keys are
-generated on your device, encrypted with your passphrase, and never leave it. Covex cannot see
-your keys, cannot recover a lost passphrase, and has no server in the wallet's path: the only
-outside service the wallet contacts is the public Kaspa network, to read your balance and to
-broadcast the transactions you approve.
+Supported covenant inputs can require additional arguments, other participants or an eligible refund condition. Review the spending rules independently before committing funds. A wallet signature alone cannot guarantee that a covenant will accept the spend.
 
-What it does:
+## Single purpose
 
-- Create a new wallet or import an existing 12- or 24-word recovery phrase.
-- Show your balance and receive address; send Kaspa with the fee shown before you sign.
-- Expose a standard wallet interface to Kaspa apps, so a site can request a connection that you
-  approve, or decline, in the wallet's own popup. A site sees nothing until you approve, and then
-  only your public receive address.
-- Natively redeem P2SH covenants. This is the part other wallets do not guarantee: Covex Wallet
-  signs a covenant's custom redeem script itself, so you can claim a hashlock or single-signature
-  covenant back to your own address, on your own, even if the Covex website is offline.
+Manage a local Kaspa mainnet wallet and review and authorize supported payments and signatures.
 
-What it deliberately does not do:
+## Permissions and data use
 
-- No custody: the wallet never holds your keys on a server and cannot move your funds.
-- No telemetry, no analytics, no advertising, no tracking, no cookies.
-- No access to your browsing history or tabs. Its permissions are storage (to keep the encrypted
-  vault on your device), alarms (to auto-lock after idle), and read/write access to the public
-  Kaspa API (to read balances and broadcast approved transactions).
+| Access | Purpose |
+| --- | --- |
+| Storage | Keep the encrypted vault, account permissions and request state on this device |
+| Alarms | Schedule checks for automatic wallet locking |
+| Kaspa API | Request public coin information and submit supported transactions after approval |
+| Content scripts on HTTP and HTTPS pages | Expose the wallet provider and relay requests to the extension worker |
 
-Mainnet only. Every fee is disclosed on the signing screen before a signature exists. Recovery is
-impossible if you lose both your passphrase and your written recovery phrase, and the wallet says
-so when you create it - write the phrase down on paper.
+Public addresses and signed transactions can reach network services. Connected applications may receive authorized account data and signatures. Wallet recovery words and the vault passphrase belong only in the trusted wallet interface.
 
-## Single purpose (store review requires one sentence)
+## Privacy and support review
 
-Covex Wallet is a non-custodial Kaspa wallet for holding, sending, and natively redeeming Kaspa
-covenants, with all keys kept encrypted on the user's own device.
+The owner should review the final policy, permission justifications, data-use responses and support contact against the packaged build before submission. This draft makes no claim of store approval.
 
-## Permission justifications (paste into the store's per-permission fields)
-
-- **storage**: Stores the user's own wallet, encrypted with their passphrase, on their device. No
-  data is sent anywhere.
-- **alarms**: Runs the idle auto-lock reliably even when the browser suspends the extension's
-  background worker, so the wallet does not stay unlocked indefinitely.
-- **host access to api.kaspa.org**: Reads the user's balance and spendable coins and broadcasts
-  transactions the user has approved. Only public blockchain data is sent, to a public Kaspa node.
-- **content script on web pages**: Places the standard wallet interface (window.covex) so Kaspa
-  applications can request a connection. It does not read the content of pages.
-
-## Data-use disclosures (the store's "Privacy practices" checkboxes)
-
-- Does the extension collect user data? Answer: it does NOT collect or transmit personal or usage
-  data. The only data leaving the device is public blockchain data (an address to look up, a signed
-  transaction to broadcast), sent to a public Kaspa node, not to the developer.
-- Sale of data: No.
-- Use for purposes unrelated to the single purpose: No.
-- Use to determine creditworthiness / lending: No.
-
-## Privacy policy URL
-
-Host the extension privacy policy (drafted at legal/WALLET-EXTENSION-PRIVACY-DRAFT.md, pending
-owner legal sign-off) at a public URL and put it here, e.g. https://covex.studio/wallet-privacy .
-
-## Homepage / support
-
-- Homepage: https://covex.studio
-- Support email: covexstudio@gmail.com
+[Covex](https://covex.studio) · [Integration guide](../../../docs/index.md) · [Responsible disclosure](../../../CONTRIBUTING.md#responsible-disclosure)

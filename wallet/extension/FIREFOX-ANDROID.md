@@ -1,8 +1,8 @@
 # Firefox Android extension candidate
 
-The site can use the Covex browser extension as an injected `window.covex` wallet in Firefox for Android. This is a browser add-on package, not an external wallet app. Chrome on Android does not run browser extensions, so Covex uses the hosted wallet there. The separate Firefox package uses a Manifest V3 event page because Firefox for Android does not support extension background service workers. The provider bridge still uses a `MAIN`-world script and an isolated relay. The desktop Chrome package and store ZIP remain unchanged.
+The Firefox Android build provides the injected `window.covex` interface through a Manifest V3 event page, a `MAIN`-world provider and an isolated relay. It uses a separate package from the desktop Chrome extension. Browsers without a compatible add-on can use the [hosted wallet](../web/).
 
-From the repository root:
+After [installing the shared tooling and checking parity](../../README.md#build-and-test), run from the **Covex** repository root.
 
 ```sh
 node wallet/extension/build.mjs

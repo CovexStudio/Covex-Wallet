@@ -2,6 +2,10 @@
 
 Describe the affected transport, operating system, browser, expected approval and observed result. Use synthetic data. Remove all wallet addresses, account identifiers, signing material and sensitive screenshots from public reports.
 
+## Responsible disclosure
+
+Report suspected vulnerabilities privately to the maintainers before sharing details publicly. If a private reporting channel is unavailable, request one without disclosing the issue. Include the affected build, browser, transport and a minimal reproduction using disposable identities. Never send a real signature, key, phrase or vault.
+
 ## Test a change
 
 1. Follow [Build and test](README.md#build-and-test) with sibling checkouts. Compare the runtime paths before changing either copy. The harness resolves imports from the Covex checkout.

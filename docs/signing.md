@@ -4,6 +4,8 @@
 
 **Who submits the transaction?** With `signPskt`, the app receives partial signatures and handles assembly and submission. With `sendKaspa` or `sendKaspaWithNote`, the wallet can submit the payment. If the reply is lost, the transaction may already be in the mempool.
 
+A payment note is public transaction data. Use the hosted wallet with a compatible relay for `sendKaspaWithNote`. The [provider](../frontend/src/wallet/ext/providerShape.js) exposes the method on both transports, but the [extension worker](../frontend/src/wallet/ext/workerRouter.js) supports plain payments only. Never drop a required note or retry through another provider after a refusal.
+
 ## What the user approves
 
 Connection shares a public account. Message approval signs the displayed message. Neither action authorizes a payment.
@@ -12,6 +14,31 @@ Connection shares a public account. Message approval signs the displayed message
 2. Keep the original request, selected provider, account, network and exact page route together for one review. Use a fresh request ID for a new review. Disable duplicate actions until the first request settles.
 3. The [hosted card](../wallet/web/connect.js) can require a separate acknowledgment for an unfamiliar output or a lock controlled by another script. The user must check the box before approving those outputs. It cannot certify contract behavior. If a readable review cannot be built, signing stays disabled.
 4. Approval belongs to the reviewed account and payload. The [wallet checks](../wallet/web/requestTrust.js) the active signer again. Discard a stale reply even when the signature itself verifies.
+
+### Funding with signPskt
+
+```mermaid
+sequenceDiagram
+    participant B as Build
+    participant W as Wallet
+    participant N as Kaspa node
+    B->>W: Request signatures for reviewed inputs
+    alt Declined or cancelled before signing
+        W-->>B: Stop and keep the draft
+    else Approved
+        W-->>B: Return partial signatures
+        B->>B: Verify transaction and signatures
+        B->>N: Submit assembled transaction
+        alt Accepted with matching ID
+            N-->>B: Return transaction ID
+            B->>B: Open Studio and track confirmation
+        else Uncertain result
+            B->>B: Reconcile original ID and inputs
+        end
+    end
+```
+
+This sequence covers a supported application-managed funding transaction. The wallet does not navigate the application or confirm a covenant identifier. For a payment requested through `sendKaspa`, the wallet handles submission.
 
 ## Which outputs are covered
 
