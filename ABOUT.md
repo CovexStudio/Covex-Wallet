@@ -6,4 +6,4 @@ The [hosted wallet](wallet/web/) keeps its encrypted vault on a separate origin.
 
 A covenant may require several signatures, a specific output or a particular state. If the application is unavailable, [check which offline tool accepts your records](https://github.com/CovexStudio/covex-recovery#which-file-do-you-have). Recovery requires a valid spending path and the evidence it specifies.
 
-[Wallet core](frontend/src/wallet/core/) · [Approval protocol](docs/index.md) · [Signing and sending](docs/signing.md)
+[Wallet core](frontend/src/wallet/core/)&emsp;[Approval protocol](docs/index.md)&emsp;[Signing and sending](docs/signing.md)

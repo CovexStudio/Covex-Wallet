@@ -15,10 +15,13 @@ The [packager](../pack.mjs) rebuilds the Chrome extension and writes a versioned
 
 ## Review the installed candidate
 
-- Use disposable identities in a clean browser profile with an isolated submission fixture. Check connection, refusal, expiry, wallet lock, worker interruption and account changes.
-- Compare the fee, inputs, recipient, change and signature coverage with the reviewed transaction. Verify returned signatures independently. Inspect recovery from an uncertain response before trying another payment.
-- Capture only synthetic or empty screens. Check that the [listing](LISTING.md) claims only capabilities supported by the packaged build. Obtain a separate review for any claim of live transaction support.
-- Keep the [Firefox Android candidate](../FIREFOX-ANDROID.md) separate. A Chrome test cannot establish mobile compatibility.
+Use disposable identities in a clean browser profile with an isolated submission fixture. Check connection, refusal, expiry, wallet lock, worker interruption and account changes.
+
+Compare the fee, inputs, recipient, change and signature coverage with the reviewed transaction. Verify returned signatures independently. Inspect recovery from an uncertain response before trying another payment.
+
+Capture only synthetic or empty screens. Check that the [listing](LISTING.md) claims only capabilities supported by the packaged build. Obtain a separate review for any claim of live transaction support.
+
+Keep the [Firefox Android candidate](../FIREFOX-ANDROID.md) separate. A Chrome test cannot establish mobile compatibility.
 
 ## Before publishing
 

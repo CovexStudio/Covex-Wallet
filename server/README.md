@@ -4,8 +4,9 @@ A small Node service that mints a paid-license token and serves it to the wallet
 
 Both paths call `issueLicense(address, rail)` and bind a 30-day license to that address. Paying again extends the current license instead of resetting it.
 
-- Card. `POST /api/pro/webhooks/stripe`. The service checks Stripe's signature. A paid event that carries the buyer's wallet address gets a license. No address means no license.
-- Kaspa. `POST /api/pro/internal/grant`, with the shared secret in `x-covex-internal`. The Rust backend confirms the payment and the payer, then calls this route. This service only mints.
+Card. `POST /api/pro/webhooks/stripe`. The service checks Stripe's signature. A paid event that carries the buyer's wallet address gets a license. No address means no license.
+
+Kaspa. `POST /api/pro/internal/grant`, with the shared secret in `x-covex-internal`. The Rust backend confirms the payment and the payer, then calls this route. This service only mints.
 
 The wallet asks `GET /api/license?address=…` after payment and stores the token.
 

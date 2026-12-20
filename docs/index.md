@@ -1,6 +1,6 @@
 # Integrating Covex Wallet
 
-[Wallet overview](../README.md) · [Signing and sending](signing.md) · [Resume a review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md) · [Build and test](../README.md#build-and-test)
+[Wallet overview](../README.md)&emsp;[Signing and sending](signing.md)&emsp;[Resume a review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md)&emsp;[Build and test](../README.md#build-and-test)
 
 <picture>
   <source media="(max-width: 720px)" srcset="../assets/guide/ecosystem-mobile.svg">
@@ -16,7 +16,7 @@ For integration tests, see the [ticket planner and consent fixture](https://gith
 | Environment | Interface | Source |
 | --- | --- | --- |
 | Page with the extension installed | `window.covex` | [Injected provider](../frontend/src/wallet/ext/providerShape.js) |
-| Browser using the hosted wallet | Separate top-level wallet window and origin-bound messages | [Provider](../frontend/src/wallet/hosted/hostedProvider.js) · [Protocol](../frontend/src/wallet/hosted/protocol.js) |
+| Browser using the hosted wallet | Separate top-level wallet window and origin-bound messages | [Provider](../frontend/src/wallet/hosted/hostedProvider.js)&emsp;[Protocol](../frontend/src/wallet/hosted/protocol.js) |
 | A creator interface running in the Covex host | The host's `Covex.wallet` API | [Creator SDK](https://github.com/CovexStudio/Covex/blob/main/frontend/public/site-sdk/v1.js) |
 
 The extension provider and the Studio SDK have different names, return types and permission boundaries. Check the [extension message definitions](../frontend/src/wallet/ext/messages.js) before adding an integration. Vault creation, unlock and recovery controls belong to the wallet UI.
@@ -79,4 +79,4 @@ A connection or a page reload can restore a public address. Neither grants autho
 
 **Origin** combines scheme, hostname and port. **Vault** is the encrypted local record for a wallet. **PSKT** refers to a partially signed Kaspa transaction. This provider expects its documented JSON shape. **Sighash** identifies what an input signature commits to. **P2SH** commits to a script hash. **Sompi** are integer currency units, with 100,000,000 per KAS.
 
-[Contributing](../CONTRIBUTING.md) · [Shared signer](../frontend/src/wallet/) · [Hosted wallet](../wallet/web/) · [Extension](../wallet/extension/) · [Recovery files](https://github.com/CovexStudio/covex-recovery)
+[Contributing](../CONTRIBUTING.md)&emsp;[Shared signer](../frontend/src/wallet/)&emsp;[Hosted wallet](../wallet/web/)&emsp;[Extension](../wallet/extension/)&emsp;[Recovery files](https://github.com/CovexStudio/covex-recovery)

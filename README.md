@@ -3,7 +3,7 @@
   <img src="assets/guide/hero.svg" alt="Covex Wallet. The key stays on the device. Review a transaction before you sign." width="1200">
 </picture>
 
-**[Open Covex Wallet](https://wallet.covex.studio)** · [Build on Covex](https://covex.studio/build) · [Integration guide](docs/index.md) · **[Covenant recovery](https://github.com/CovexStudio/covex-recovery)**
+**[Open Covex Wallet](https://wallet.covex.studio)**&emsp;[Build on Covex](https://covex.studio/build)&emsp;[Integration guide](docs/index.md)&emsp;**[Covenant recovery](https://github.com/CovexStudio/covex-recovery)**
 
 # Covex Wallet
 
@@ -11,11 +11,13 @@ A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, s
 
 ## Read your account on Covex
 
-Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. Open the menu for the full reading. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
+Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. On phones the button shows the logo and balance. Open the account menu below it for the full reading and address. Use the close button or Escape to return to the page. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
 
-- **Refresh balance** requests a new reading. The hosted connection shows the address total. Pending payments and reserved inputs can reduce spendable funds. Check the wallet review before approving.
-- **Copy address** copies the entire address. Select the shortened address to inspect it or copy it manually.
-- **Switch account** shows the steps before disconnecting. Choose the new account in the wallet, reconnect and check its address. Disconnecting from the site cannot reverse a submitted payment.
+**Refresh balance** requests a new reading. The hosted connection shows the address total. Pending payments and reserved inputs can reduce spendable funds. Check the wallet review before approving.
+
+**Copy address** copies the entire address. Select the shortened address to inspect it or copy it manually.
+
+**Switch account** shows the steps before disconnecting. Choose the new account in the wallet, reconnect and check its address. Disconnecting from the site cannot reverse a submitted payment.
 
 ## Funding a covenant
 
@@ -160,4 +162,4 @@ node scripts/check-wallet-review.mjs chromium firefox webkit
 
 The harness substitutes a test keyring and exercises review, cancellation, account changes and explicit approval without issuing signatures. If a real submission loses its reply, check wallet history and the transaction ID before taking another action. A browser-local reservation cannot coordinate other devices.
 
-[Integration notes and troubleshooting](docs/index.md) · [Contributing](CONTRIBUTING.md) · [MIT license](LICENSE)
+[Integration notes and troubleshooting](docs/index.md)&emsp;[Contributing](CONTRIBUTING.md)&emsp;[MIT license](LICENSE)

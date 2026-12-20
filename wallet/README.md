@@ -9,4 +9,4 @@ The [hosted wallet](web/) and [browser extension](extension/) use the same [wall
 
 Use [the build guide](https://github.com/CovexStudio/Covex-Wallet#build-and-test) with sibling checkouts. Run the wallet build commands from `Covex/frontend`. Compare the runtime files and generated artifacts before using a wallet build with the site.
 
-[Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md) · [Firefox Android candidate](extension/FIREFOX-ANDROID.md)
+[Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md)&emsp;[Firefox Android candidate](extension/FIREFOX-ANDROID.md)

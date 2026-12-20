@@ -20,9 +20,12 @@ npm test -- --maxWorkers=4 src/wallet/core/ src/wallet/ext/
 
 ## Boundaries
 
-- The [review decoder](txReview.js) recognizes supported locks. A readable review cannot establish the behavior of arbitrary code. Verify any custom redeem script and witness independently.
-- The [estimator](feeMass.js) uses transaction shape and local policy assumptions. Node acceptance, storage constraints and confirmation require separate checks.
-- [Broadcast](broadcast.js) checks the returned transaction ID. An ambiguous response can follow a successful submission. Reconcile the original transaction and inputs before another attempt.
-- Local pending records are temporary and can be unavailable. A missing record cannot prove a coin is free to spend. Check the live outpoint and any parent before using it again.
+The [review decoder](txReview.js) recognizes supported locks. A readable review cannot establish the behavior of arbitrary code. Verify any custom redeem script and witness independently.
 
-[Signature coverage](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md) · [Covenant capabilities](https://github.com/CovexStudio/Covex/blob/main/docs/covenant-support.md)
+The [estimator](feeMass.js) uses transaction shape and local policy assumptions. Node acceptance, storage constraints and confirmation require separate checks.
+
+[Broadcast](broadcast.js) checks the returned transaction ID. An ambiguous response can follow a successful submission. Reconcile the original transaction and inputs before another attempt.
+
+Local pending records are temporary and can be unavailable. A missing record cannot prove a coin is free to spend. Check the live outpoint and any parent before using it again.
+
+[Signature coverage](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md)&emsp;[Covenant capabilities](https://github.com/CovexStudio/Covex/blob/main/docs/covenant-support.md)

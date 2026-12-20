@@ -1,6 +1,6 @@
 # Signing and sending
 
-[Integration guide](index.md) · [Signature coverage](#which-outputs-are-covered) · [Interrupted requests](#if-an-answer-is-missing)
+[Integration guide](index.md)&emsp;[Signature coverage](#which-outputs-are-covered)&emsp;[Interrupted requests](#if-an-answer-is-missing)
 
 **Who submits the transaction?** With `signPskt`, the app receives partial signatures and handles assembly and submission. With `sendKaspa` or `sendKaspaWithNote`, the wallet can submit the payment. If the reply is lost, the transaction may already be in the mempool.
 
@@ -83,10 +83,13 @@ The provider returns a **JSON string**. Requested inputs receive `partialSigs` e
 
 ## Returning to the app
 
-- **Connection.** On supported mobile browsers the hosted connection can use a same-tab redirect. The [wallet](../frontend/src/wallet/hosted/returnUrl.js) validates the return origin. The [app](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/walletReturn.js) checks a one-use nonce against the originating tab's record, valid for up to ten minutes, and restores the saved route, query and fragment. Keep sensitive data out of URLs.
-- **Approval.** Use the injected provider or a top-level hosted wallet tab. Normal hosted signing uses origin-bound messages. Framed approvals are refused. Leave the legacy fragment transport disabled. A blocked popup needs a fresh user gesture. A link alone cannot authenticate its sender.
-- **Return.** On focus, `pageshow` and return to visibility, check the absolute deadline, request identity, account, route and network. With a compatible live wallet, the original tab can [resume an identical review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md) after an app reload. A discarded wallet card requires fresh review. Returning to the page never proves approval.
-- **External payment links.** The [mobile helper](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/mobileWallet.js) supports `kaspa:` payment links for compatible apps. Their amount uses decimal KAS. The wallet provider's payment methods use sompi. Opening a native app gives no PSKT reply, payment receipt or guaranteed automatic return.
+**Connection.** On supported mobile browsers the hosted connection can use a same-tab redirect. The [wallet](../frontend/src/wallet/hosted/returnUrl.js) validates the return origin. The [app](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/walletReturn.js) checks a one-use nonce against the originating tab's record, valid for up to ten minutes, and restores the saved route, query and fragment. Keep sensitive data out of URLs.
+
+**Approval.** Use the injected provider or a top-level hosted wallet tab. Normal hosted signing uses origin-bound messages. Framed approvals are refused. Leave the legacy fragment transport disabled. A blocked popup needs a fresh user gesture. A link alone cannot authenticate its sender.
+
+**Return.** On focus, `pageshow` and return to visibility, check the absolute deadline, request identity, account, route and network. With a compatible live wallet, the original tab can [resume an identical review](https://github.com/CovexStudio/Covex/blob/main/docs/wallet-resume.md) after an app reload. A discarded wallet card requires fresh review. Returning to the page never proves approval.
+
+**External payment links.** The [mobile helper](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/mobileWallet.js) supports `kaspa:` payment links for compatible apps. Their amount uses decimal KAS. The wallet provider's payment methods use sompi. Opening a native app gives no PSKT reply, payment receipt or guaranteed automatic return.
 
 ## If an answer is missing
 

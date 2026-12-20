@@ -26,4 +26,4 @@ The [builder](build.mjs) writes `Covex/wallet/web/dist/`. It generates versioned
 
 The hosted wallet and Covex have separate release versions. Verify the hosted wallet first, then rebuild the site against that wallet revision. Compare the [wallet](https://wallet.covex.studio/build-info.json) and [site](https://covex.studio/build-info.json) protocol versions. Check each commit against the corresponding release record. A local source comparison alone cannot establish what a browser loaded.
 
-[Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md) · [Returning to the app](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md#returning-to-the-app)
+[Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md)&emsp;[Returning to the app](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md#returning-to-the-app)

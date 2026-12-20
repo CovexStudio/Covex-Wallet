@@ -16,4 +16,4 @@ Report suspected vulnerabilities privately to the maintainers before sharing det
 
 Do not log recovery words, vault contents or authorization responses. Approval must remain explicit and bound to the reviewed account and transaction. A refused operation must never trigger a second signing method.
 
-[Source and artwork guide](https://github.com/CovexStudio/Covex/blob/main/docs/guide-artwork.md) · [MIT license](LICENSE)
+[Source and artwork guide](https://github.com/CovexStudio/Covex/blob/main/docs/guide-artwork.md)&emsp;[MIT license](LICENSE)

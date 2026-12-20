@@ -37,4 +37,4 @@ Public addresses and signed transactions can reach network services. Connected a
 
 The owner should review the final policy, permission justifications, data-use responses and support contact against the packaged build before submission. This draft makes no claim of store approval.
 
-[Covex](https://covex.studio) · [Integration guide](../../../docs/index.md) · [Responsible disclosure](../../../CONTRIBUTING.md#responsible-disclosure)
+[Covex](https://covex.studio)&emsp;[Integration guide](../../../docs/index.md)&emsp;[Responsible disclosure](../../../CONTRIBUTING.md#responsible-disclosure)
