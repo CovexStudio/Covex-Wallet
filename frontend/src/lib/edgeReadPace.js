@@ -212,7 +212,28 @@ export function createEdgeReadPacer({
     }
   }
 
-  async function rawPacedFetch(url, rawInit = {}, { priority = 1, timeoutMs = 12000 } = {}, share = false) {
+  // WebKit can cancel the old document's requests before pagehide. End the
+  // public listing read (including queued retries) while its signal is live.
+  // Leave signing, submission and all other transports under caller control.
+  async function rawPacedFetch(url, init, opts, share) {
+    if (typeof window === 'undefined' || !window.addEventListener || String(init.method || 'GET').toUpperCase() !== 'GET' ||
+        !/\/(?:explore\/events|events\/templates|status|covenants)$/.test(String(url).split(/[?#]/, 1)[0])) {
+      return readWithRetries(url, init, opts, share);
+    }
+    const controller = new AbortController();
+    const cancel = () => controller.abort();
+    if (init.signal?.aborted) throw abortError();
+    init.signal?.addEventListener('abort', cancel, { once: true });
+    window.addEventListener('beforeunload', cancel, { once: true });
+    try {
+      return await readWithRetries(url, { ...init, signal: controller.signal }, opts, share);
+    } finally {
+      window.removeEventListener('beforeunload', cancel);
+      init.signal?.removeEventListener('abort', cancel);
+    }
+  }
+
+  async function readWithRetries(url, rawInit, { priority = 1, timeoutMs = 12000 } = {}, share = false) {
     const init = { cache: 'no-store', ...(rawInit || {}) };
     const outer = init.signal;
     const method = String(init.method || 'GET').toUpperCase();
