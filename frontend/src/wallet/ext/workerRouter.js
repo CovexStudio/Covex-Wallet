@@ -15,7 +15,7 @@
 //
 // chrome.* never appears here: the worker entry injects { runtimeId, openApprovalUi }.
 
-import { PAGE_MESSAGES, POPUP_MESSAGES, envelopeDefect, makeResponse, makeError } from './messages.js';
+import { PAGE_MESSAGES, POPUP_MESSAGES, isReviewRequest, envelopeDefect, makeResponse, makeError } from './messages.js';
 import {
   APPROVAL_CANCELLED_ERROR,
   APPROVAL_DECISION_TIMEOUT_MS,
@@ -72,6 +72,14 @@ export function createWorkerRouter({
   // never has a resolver or payload, and can only be dismissed. That prevents a
   // stale popup from approving a new request after an MV3 worker restart.
   const pending = new Map();
+  // A grant removed from durable storage is still revocable until the
+  // synchronous hand-off to signing. Never expose it as a second prompt.
+  const consuming = new Map();
+  const requesterOf = sender => JSON.stringify([sender.tab?.id, sender.frameId, sender.documentId]);
+  // A page can cancel while an account read is still in progress. Bind that
+  // cancellation to an existing admission only, never to a future attempt.
+  const admitting = new Map();
+  const admissionKey = (origin, id) => JSON.stringify([origin, String(id)]);
   const sendOperations = new Map();
   const sendTasks = new Map();
   const originAuthorizationTails = new Map();
@@ -115,8 +123,9 @@ export function createWorkerRouter({
     return originAuthorizationEpochs.get(origin) || 0;
   }
 
-  function assertAdmissionCurrent(origin, expectedEpoch) {
-    if (revokingOrigins.has(origin) || authorizationEpoch(origin) !== expectedEpoch) {
+  function assertAdmissionCurrent(origin, admission) {
+    if (admission.cancelled) throw new Error(APPROVAL_CANCELLED_ERROR);
+    if (revokingOrigins.has(origin) || authorizationEpoch(origin) !== admission.epoch) {
       throw new Error('Covex Wallet disconnected this site while the request was starting. Connect again and retry.');
     }
   }
@@ -431,23 +440,23 @@ export function createWorkerRouter({
     origin,
     payload,
     requestId,
-    requestEpoch = null,
+    admission,
     boundAccount = null,
     connectionSnapshot = null,
     authorizationSnapshot = null,
   ) {
     await initialized;
     if (approvalPersistenceError) throw approvalPersistenceError;
-    if (requestEpoch !== null) assertAdmissionCurrent(origin, requestEpoch);
+    assertAdmissionCurrent(origin, admission);
     pruneExpired();
-    for (const p of pending.values()) {
+    for (const p of [...pending.values(), ...consuming.values()]) {
       if (p.origin === origin && p.kind === kind) {
         throw new Error(p.interrupted
           ? APPROVAL_INTERRUPTED_ERROR
           : 'This site already has the same request waiting in the Covex Wallet popup. Answer it there first.');
       }
     }
-    if (pending.size >= MAX_PENDING_TOTAL) {
+    if (pending.size + consuming.size >= MAX_PENDING_TOTAL) {
       throw new Error('Too many requests are waiting in the Covex Wallet popup. Answer them there first.');
     }
     let resolvePage;
@@ -457,19 +466,23 @@ export function createWorkerRouter({
       rejectPage = reject;
     });
     const id = String(newApprovalId());
-    if (!id || id.length > 200 || pending.has(id)) throw new Error('Could not create a unique approval request. Try again.');
+    if (!id || id.length > 200 || pending.has(id) || consuming.has(id)) throw new Error('Could not create a unique approval request. Try again.');
     const createdAt = now();
     const expiresAt = approvalExpiresAt(createdAt, kind);
     const item = {
       id, requestId: String(requestId), kind, origin, payload, createdAt, expiresAt,
-      boundAccount, connectionSnapshot, authorizationSnapshot,
+      boundAccount, connectionSnapshot, authorizationSnapshot, admission,
       interrupted: false, resolve: resolvePage, reject: rejectPage, timer: null,
     };
     item.timer = setTimeout(() => { void expireApproval(id); }, approvalRemainingMs(expiresAt, now()));
     pending.set(id, item);
+    admission.parked = true;
+    // Cancellation may reject the page while this first write is awaiting
+    // storage. Observe that rejection now, and forward the same result below.
+    result.catch(() => {});
     try {
       // Store the origin-bound metadata before showing an approval surface. If trusted
-      // trusted durable storage fails, do not leave an untracked signing request alive.
+      // durable storage fails, do not leave an untracked signing request alive.
       await persistPending();
     } catch (error) {
       clearTimeout(item.timer);
@@ -478,6 +491,7 @@ export function createWorkerRouter({
       rejectPage(new Error('The wallet could not safely remember this approval request. Reload the extension and try again.'));
       return result;
     }
+    if (pending.get(id) !== item) return result;
     // Fire-and-forget: summoning the UI must not block the queue.
     try {
       Promise.resolve(openApprovalUi?.()).catch(() => {});
@@ -488,6 +502,32 @@ export function createWorkerRouter({
   function armApprovalTimer(item) {
     if (item.interrupted) return;
     item.timer = setTimeout(() => { void expireApproval(item.id); }, approvalRemainingMs(item.expiresAt, now()));
+  }
+
+  function withdraw(item, error) {
+    if (consuming.get(item.id) !== item) return;
+    clearTimeout(item.timer);
+    consuming.delete(item.id);
+    item.withdrawn = error;
+    item.reject?.(error);
+    item.reject = null;
+  }
+
+  function assertBeforeUse(item) {
+    if (item.withdrawn) throw item.withdrawn;
+    if (consuming.get(item.id) !== item) throw new Error(APPROVAL_CANCELLED_ERROR);
+    if (approvalRemainingMs(item.expiresAt, now()) <= 0) throw new Error(APPROVAL_TIMEOUT_ERROR);
+    assertAdmissionCurrent(item.origin, item.admission);
+  }
+
+  // This callback runs inside the existing current-account check. After
+  // this boundary a signed payment may already exist, so a late cancel
+  // must never claim that signing or submission was stopped.
+  function useOnce(item, action) {
+    assertBeforeUse(item);
+    clearTimeout(item.timer);
+    consuming.delete(item.id);
+    return action();
   }
 
   /** Consume an approval in trusted storage before performing the privileged action. */
@@ -506,9 +546,21 @@ export function createWorkerRouter({
     }
     clearTimeout(p.timer);
     pending.delete(p.id);
+    if (kind) {
+      consuming.set(p.id, p);
+      p.timer = setTimeout(() => withdraw(p, new Error(APPROVAL_TIMEOUT_ERROR)), approvalRemainingMs(p.expiresAt, now()));
+    }
     try {
       await persistPending();
     } catch (error) {
+      if (kind) {
+        if (p.withdrawn) {
+          reportPersistenceError(error);
+          throw p.withdrawn;
+        }
+        clearTimeout(p.timer);
+        consuming.delete(p.id);
+      }
       pending.set(p.id, p);
       armApprovalTimer(p);
       reportPersistenceError(error);
@@ -517,10 +569,19 @@ export function createWorkerRouter({
         { cause: error },
       );
     }
+    if (kind) {
+      try { assertBeforeUse(p); }
+      catch (error) { withdraw(p, error); throw error; }
+    }
     return p;
   }
 
   async function settleApproval(id, approved, popupResult) {
+    const deciding = consuming.get(String(id));
+    if (deciding && !approved) {
+      withdraw(deciding, new Error(APPROVAL_CANCELLED_ERROR));
+      return { settled: deciding.id, kind: deciding.kind, interrupted: false };
+    }
     const existing = pending.get(String(id));
     if (existing?.interrupted && approved) throw new Error(APPROVAL_INTERRUPTED_ERROR);
     const p = await takeApproval(id, { allowInterrupted: !approved });
@@ -759,7 +820,7 @@ export function createWorkerRouter({
         const signedTransaction = await keyring.withConnectedAccount(
           approved.origin,
           approved.authorizationSnapshot || approved.boundAccount,
-          () => keyring.confirmSend(params),
+          () => useOnce(approved, () => keyring.confirmSend(params)),
         );
         const txid = await journalSignedSend({
           id: `send-${approved.id}`,
@@ -774,6 +835,7 @@ export function createWorkerRouter({
         approved.resolve?.(txid);
         return txid;
       } catch (error) {
+        withdraw(approved, error);
         approved.reject?.(error);
         throw error;
       }
@@ -859,13 +921,26 @@ export function createWorkerRouter({
     }
   }
 
-  async function cancelPageRequest(origin, requestId) {
+  async function cancelPageRequest(origin, requestId, requester) {
     await initialized;
     pruneExpired();
     const wanted = String(requestId ?? '');
+    const admission = admitting.get(admissionKey(origin, wanted));
+    // A sibling tab, iframe or replacement document at the same origin
+    // cannot withdraw a request by repeating its request id.
+    if (!admission || admission.requester !== requester) return { cancelled: false };
     let cancelled = false;
+    if (!admission.parked) {
+      admission.cancelled = true;
+      return { cancelled: true };
+    }
+    for (const item of consuming.values()) {
+      if (item.admission !== admission) continue;
+      withdraw(item, new Error(APPROVAL_CANCELLED_ERROR));
+      return { cancelled: true };
+    }
     for (const [id, item] of pending) {
-      if (item.origin !== origin || item.requestId !== wanted) continue;
+      if (item.admission !== admission) continue;
       clearTimeout(item.timer);
       pending.delete(id);
       const operation = item.kind === APPROVAL_KINDS.SEND ? operationForApproval(item.id) : null;
@@ -1006,13 +1081,24 @@ export function createWorkerRouter({
     return { dismissed: operation.id, txid: operation.txid };
   }
 
-  async function handlePage(msg, origin) {
-    const requestEpoch = authorizationEpoch(origin);
+  async function routePage(msg, origin, requester) {
+    if (msg.type === PAGE_MESSAGES.CANCEL_REQUEST) return cancelPageRequest(origin, msg.payload?.requestId, requester);
+    if (!isReviewRequest(msg.type)) return handlePage(msg, origin);
+    const key = admissionKey(origin, msg.id);
+    if (admitting.has(key)) throw new Error('This wallet request is already in progress.');
+    const admission = { requester, epoch: authorizationEpoch(origin), cancelled: false, parked: false };
+    admitting.set(key, admission);
+    try {
+      return await handlePage(msg, origin, admission);
+    } finally {
+      admitting.delete(key);
+    }
+  }
+
+  async function handlePage(msg, origin, admission) {
     switch (msg.type) {
       case PAGE_MESSAGES.GET_NETWORK:
         return 'mainnet';
-      case PAGE_MESSAGES.CANCEL_REQUEST:
-        return cancelPageRequest(origin, msg.payload?.requestId);
       case PAGE_MESSAGES.DISCONNECT:
         return disconnectPageOrigin(origin);
       case PAGE_MESSAGES.GET_ACCOUNTS:
@@ -1020,18 +1106,18 @@ export function createWorkerRouter({
         return keyring.accountsFor(origin);
       case PAGE_MESSAGES.REQUEST_ACCOUNTS: {
         const existing = await keyring.accountsFor(origin);
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         if (existing.length > 0) return existing;
         const connectionSnapshot = typeof keyring.connectionApprovalSnapshot === 'function'
           ? await keyring.connectionApprovalSnapshot(origin)
           : null;
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         await parkForApproval(
           APPROVAL_KINDS.CONNECT,
           origin,
           {},
           msg.id,
-          requestEpoch,
+          admission,
           null,
           connectionSnapshot,
         );
@@ -1093,17 +1179,17 @@ export function createWorkerRouter({
         // Guard fix 2026-12-16: refuse a message that starts like a transaction signature hash
         // before it is parked, so the page gets the refusal at once and no popup opens.
         assertMessageSignable(message, options);
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         const authorizationSnapshot = typeof keyring.connectionAuthorizationSnapshot === 'function'
           ? await keyring.connectionAuthorizationSnapshot(origin)
           : null;
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         return parkForApproval(
           APPROVAL_KINDS.SIGN_MESSAGE,
           origin,
           { message, ...(isPlainMessage(options) ? {} : { options }) },
           msg.id,
-          requestEpoch,
+          admission,
           authorizationSnapshot?.accountFingerprint || null,
           null,
           authorizationSnapshot,
@@ -1118,26 +1204,28 @@ export function createWorkerRouter({
         if (!(await keyring.isConnected(origin))) {
           throw new Error('Not connected. Call requestAccounts first.');
         }
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         const authorizationSnapshot = typeof keyring.connectionAuthorizationSnapshot === 'function'
           ? await keyring.connectionAuthorizationSnapshot(origin)
           : null;
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         return parkForApproval(APPROVAL_KINDS.SIGN_PSKT, origin, {
           txJsonString: msg.payload.txJsonString,
           options: msg.payload.options,
-        }, msg.id, requestEpoch, authorizationSnapshot?.accountFingerprint || null, null, authorizationSnapshot);
+        }, msg.id, admission, authorizationSnapshot?.accountFingerprint || null, null, authorizationSnapshot);
       }
+      case PAGE_MESSAGES.SEND_KASPA_WITH_NOTE:
+        throw new Error('The extension cannot send a payment with a note. No payment was submitted.');
       case PAGE_MESSAGES.SEND_KASPA: {
         if (!(await keyring.isConnected(origin))) {
           throw new Error('Not connected. Call requestAccounts first.');
         }
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         const authorizationSnapshot = typeof keyring.connectionAuthorizationSnapshot === 'function'
           ? await keyring.connectionAuthorizationSnapshot(origin)
           : null;
         const accounts = await keyring.accountsFor(origin);
-        assertAdmissionCurrent(origin, requestEpoch);
+        assertAdmissionCurrent(origin, admission);
         const intent = normalizedSendIntent(msg.payload);
         const previous = blockingOperation(origin, intent);
         if (previous) {
@@ -1153,7 +1241,7 @@ export function createWorkerRouter({
           origin,
           intent,
           msg.id,
-          requestEpoch,
+          admission,
           accounts[0] || authorizationSnapshot?.accountFingerprint || null,
           null,
           authorizationSnapshot,
@@ -1207,11 +1295,12 @@ export function createWorkerRouter({
             const signedJson = await keyring.withConnectedAccount(
               approved.origin,
               approved.authorizationSnapshot || approved.boundAccount,
-              () => keyring.signPskt(approved.payload).signedJson,
+              () => useOnce(approved, () => keyring.signPskt(approved.payload).signedJson),
             );
             approved.resolve?.(signedJson);
             return { settled: approved.id, kind: approved.kind, interrupted: false };
           } catch (error) {
+            withdraw(approved, error);
             approved.reject?.(error);
             throw error;
           }
@@ -1225,11 +1314,12 @@ export function createWorkerRouter({
             const signature = await keyring.withConnectedAccount(
               item.origin,
               item.authorizationSnapshot || item.boundAccount,
-              () => keyring.signMessage(item.payload),
+              () => useOnce(item, () => keyring.signMessage(item.payload)),
             );
             item.resolve?.(signature);
             return { settled: item.id, kind: item.kind, interrupted: false };
           } catch (error) {
+            withdraw(item, error);
             item.reject?.(error);
             throw error;
           }
@@ -1247,10 +1337,11 @@ export function createWorkerRouter({
           // There is no later persistence step that can fail after the connection exists.
           const item = await takeApproval(p.id, { kind: APPROVAL_KINDS.CONNECT });
           try {
-            await keyring.approveConnection(item.origin, item.connectionSnapshot);
+            await useOnce(item, () => keyring.approveConnection(item.origin, item.connectionSnapshot));
           } catch (error) {
             // approveConnection owns commit-or-rollback under the cross-tab keyring lock.
             // A semantic refusal such as a stale generation must never revoke a newer grant.
+            withdraw(item, error);
             item.reject?.(error);
             throw error;
           }
@@ -1301,7 +1392,7 @@ export function createWorkerRouter({
       if (kind === 'page') {
         const origin = senderOrigin(sender);
         if (!origin) return makeError(msg.id, 'refused: page sender has no http(s) origin');
-        return makeResponse(msg.id, await handlePage(msg, origin));
+        return makeResponse(msg.id, await routePage(msg, origin, requesterOf(sender)));
       }
       return makeResponse(msg.id, await handlePopup(msg));
     } catch (e) {

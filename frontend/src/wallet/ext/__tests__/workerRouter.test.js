@@ -210,6 +210,17 @@ describe('the consent flow', () => {
     expect(openApprovalUi).not.toHaveBeenCalled();
   });
 
+  it('rejects unsupported notes without requesting a plain payment', async () => {
+    const { router, keyring, openApprovalUi } = await fixture();
+    await keyring.approveConnection('https://dapp.example');
+    const result = await router.route(makeRequest(PAGE_MESSAGES.SEND_KASPA_WITH_NOTE,
+      { toAddress: RECIPIENT, sompi: SEND_PARAMS.amountSompi, note: 'Invoice' }, 12), PAGE);
+    expect(result).toMatchObject({ ok: false, error: expect.stringContaining('No payment was submitted') });
+    expect(openApprovalUi).not.toHaveBeenCalled();
+    const state = await router.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 14), POPUP);
+    expect(state.result.pending).toEqual([]);
+  });
+
   it('signPskt and sendKaspa demand a connection FIRST, then park for approval', async () => {
     const { router, keyring } = await fixture();
     const unconnected = await router.route(

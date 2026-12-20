@@ -8,6 +8,7 @@ import {
   PAGE_MESSAGES,
   PROVIDER_EVENTS,
   interruptedRequestError,
+  isReviewRequest,
   makeError,
   makeRequest,
 } from '../../../frontend/src/wallet/ext/messages.js';
@@ -16,20 +17,42 @@ const RELAY_TO_EXT = 'covex-relay:page->ext';
 const RELAY_TO_PAGE = 'covex-relay:ext->page';
 const RELAY_EVENT = 'covex-relay:event';
 
-window.addEventListener('message', (ev) => {
-  // Same-window messages only; the shape is our relay marker + the envelope.
-  if (ev.source !== window || !ev.data || ev.data.channel !== RELAY_TO_EXT) return;
+const origin = window.location?.origin;
+const reviews = new Set();
+let leaving = false;
+
+// A postMessage from MAIN during pagehide can die with that document.
+// Use this isolated world's live worker channel before the page disappears.
+window.addEventListener('pagehide', () => {
+  leaving = true;
+  for (const requestId of reviews) {
+    try {
+      const cancel = makeRequest(PAGE_MESSAGES.CANCEL_REQUEST, { requestId }, refreshRequestId());
+      chrome.runtime.sendMessage(cancel).catch(() => {});
+    } catch { /* extension reloaded or unavailable */ }
+  }
+  reviews.clear();
+});
+window.addEventListener('pageshow', () => { leaving = false; });
+
+window.addEventListener('message', async (ev) => {
+  if (leaving || ev.source !== window || ev.origin !== origin || ev.data?.channel !== RELAY_TO_EXT) return;
   const msg = ev.data.msg;
-  chrome.runtime.sendMessage(msg).then(
-    (response) => window.postMessage({ channel: RELAY_TO_PAGE, response }, '*'),
-    (e) => window.postMessage({
-      channel: RELAY_TO_PAGE,
-      response: makeError(
-        msg?.id,
-        interruptedRequestError(msg?.type, String(e?.message || e || 'request failed')),
-      ),
-    }, '*'),
-  );
+  const review = isReviewRequest(msg?.type);
+  if (review) {
+    if (reviews.has(msg.id)) return;
+    reviews.add(msg.id);
+  }
+  let response;
+  try {
+    response = await chrome.runtime.sendMessage(msg);
+    if (!response || response.id !== msg?.id) throw new Error('Covex Wallet lost the response channel.');
+  } catch (error) {
+    response = makeError(msg?.id, interruptedRequestError(msg?.type, error?.message || 'Request failed.'));
+  } finally {
+    if (review) reviews.delete(msg.id);
+  }
+  if (!leaving) window.postMessage({ channel: RELAY_TO_PAGE, response }, origin);
 });
 
 function refreshRequestId() {
@@ -52,12 +75,12 @@ chrome.runtime.onMessage.addListener((msg) => {
         channel: RELAY_EVENT,
         event: PROVIDER_EVENTS.ACCOUNTS_CHANGED,
         payload: accounts,
-      }, '*');
+      }, origin);
     },
     () => window.postMessage({
       channel: RELAY_EVENT,
       event: PROVIDER_EVENTS.ACCOUNTS_CHANGED,
       payload: [],
-    }, '*'),
+    }, origin),
   );
 });

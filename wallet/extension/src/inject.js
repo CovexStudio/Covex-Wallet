@@ -18,6 +18,8 @@
 import { createCovexProvider } from '../../../frontend/src/wallet/ext/providerShape.js';
 import {
   PAGE_MESSAGES,
+  PROTOCOL_VERSION,
+  isReviewRequest,
   errorFromResponse,
   interruptedRequestError,
   makeRequest,
@@ -27,7 +29,7 @@ import { APPROVAL_CANCELLED_ERROR, APPROVAL_REQUEST_TIMEOUT_MS, APPROVAL_CONNECT
 const RELAY_TO_EXT = 'covex-relay:page->ext';
 const RELAY_TO_PAGE = 'covex-relay:ext->page';
 const RELAY_EVENT = 'covex-relay:event';
-const inflight = new Map(); // id -> {resolve, reject, timer, type}
+const inflight = new Map();
 
 function randomId() {
   const b = new Uint8Array(16);
@@ -35,14 +37,58 @@ function randomId() {
   return 'covex-' + Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
 }
 
+const origin = window.location.origin;
+
+function take(id) {
+  const slot = inflight.get(id);
+  if (slot) {
+    inflight.delete(id);
+    clearTimeout(slot.timer);
+  }
+  return slot;
+}
+
+function interrupt(id, message) {
+  const slot = take(id);
+  if (!slot) return;
+  if (isReviewRequest(slot.type)) {
+    try {
+      window.postMessage({
+        channel: RELAY_TO_EXT,
+        msg: makeRequest(PAGE_MESSAGES.CANCEL_REQUEST, { requestId: id }, randomId()),
+      }, origin);
+    } catch { /* the worker also enforces its own deadline */ }
+  }
+  slot.reject(interruptedRequestError(slot.type, message));
+}
+
+const timeoutMessage = 'Covex Wallet did not respond. Open the extension and try again.';
+
+// Timers pause in suspended documents. Check wall time and the exact local
+// route on return and before consuming a reply. Neither travels to the worker.
+function current(id) {
+  const slot = inflight.get(id);
+  if (!slot) return false;
+  if (Date.now() >= slot.deadline) interrupt(id, timeoutMessage);
+  else if (slot.route && slot.route !== window.location.href) interrupt(id, APPROVAL_CANCELLED_ERROR);
+  else return true;
+  return false;
+}
+
+function resume() {
+  for (const id of inflight.keys()) current(id);
+}
+
 window.addEventListener('message', (ev) => {
-  if (ev.source !== window || !ev.data) return;
+  if (ev.source !== window || ev.origin !== origin || !ev.data) return;
   if (ev.data.channel === RELAY_TO_PAGE) {
     const res = ev.data.response;
-    const slot = res && inflight.get(res.id);
-    if (!slot) return;
-    clearTimeout(slot.timer);
-    inflight.delete(res.id);
+    if (!res || !current(res.id)) return;
+    if (res.covex !== PROTOCOL_VERSION || typeof res.ok !== 'boolean') {
+      interrupt(res.id, 'Invalid Covex Wallet reply. Reconnect and review the request again.');
+      return;
+    }
+    const slot = take(res.id);
     if (res.ok) slot.resolve(res.result);
     else slot.reject(errorFromResponse(res));
   } else if (ev.data.channel === RELAY_EVENT) {
@@ -51,38 +97,35 @@ window.addEventListener('message', (ev) => {
 });
 
 function transport(type, payload) {
-  return new Promise((resolve, reject) => {
-    const id = randomId();
-    const timer = setTimeout(() => {
-      inflight.delete(id);
-      // Explicitly remove the worker-side approval too. Without this, a late popup
-      // could approve after the dapp had already reported failure to the user.
-      window.postMessage({
-        channel: RELAY_TO_EXT,
-        msg: makeRequest(PAGE_MESSAGES.CANCEL_REQUEST, { requestId: id }, randomId()),
-      }, '*');
-      reject(interruptedRequestError(
-        type,
-        'Covex Wallet did not respond. Open the extension and try again.',
-      ));
-    }, type === PAGE_MESSAGES.REQUEST_ACCOUNTS ? APPROVAL_CONNECT_REQUEST_TIMEOUT_MS : APPROVAL_REQUEST_TIMEOUT_MS);
-    inflight.set(id, { resolve, reject, timer, type });
-    window.postMessage({ channel: RELAY_TO_EXT, msg: makeRequest(type, payload, id) }, '*');
+  const id = randomId();
+  const review = isReviewRequest(type);
+  const timeout = type === PAGE_MESSAGES.REQUEST_ACCOUNTS ? APPROVAL_CONNECT_REQUEST_TIMEOUT_MS : APPROVAL_REQUEST_TIMEOUT_MS;
+  const reply = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => interrupt(id, timeoutMessage), timeout);
+    inflight.set(id, {
+      resolve, reject, timer, type, deadline: Date.now() + timeout,
+      route: review ? window.location.href : null,
+    });
+    try {
+      window.postMessage({ channel: RELAY_TO_EXT, msg: makeRequest(type, payload, id) }, origin);
+    } catch (error) {
+      take(id);
+      reject(error);
+    }
   });
+  // An old dApp can keep awaiting this plain promise. A newer dApp can
+  // withdraw exactly this review without sending an AbortSignal on the wire.
+  if (review) Object.defineProperty(reply, 'cancelCovexReview', {
+    value: () => interrupt(id, APPROVAL_CANCELLED_ERROR),
+  });
+  return reply;
 }
 
-// A navigation destroys the response channel. Tell the worker while this page still
-// exists so its popup cannot later approve an orphaned request.
+for (const event of ['focus', 'pageshow', 'hashchange', 'popstate']) window.addEventListener(event, resume);
+window.document.addEventListener('visibilitychange', resume);
+window.navigation?.addEventListener('currententrychange', resume);
 window.addEventListener('pagehide', () => {
-  for (const [requestId, slot] of inflight) {
-    clearTimeout(slot.timer);
-    window.postMessage({
-      channel: RELAY_TO_EXT,
-      msg: makeRequest(PAGE_MESSAGES.CANCEL_REQUEST, { requestId }, randomId()),
-    }, '*');
-    slot.reject(interruptedRequestError(slot.type, APPROVAL_CANCELLED_ERROR));
-  }
-  inflight.clear();
+  for (const id of inflight.keys()) interrupt(id, APPROVAL_CANCELLED_ERROR);
 });
 
 const provider = createCovexProvider(transport);

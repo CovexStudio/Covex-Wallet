@@ -11,6 +11,13 @@ import { fileURLToPath } from 'node:url';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 
+// Release comparisons supply the same Unix timestamp to both builds.
+// Reject invalid metadata before touching an existing output directory.
+const epoch = process.env.SOURCE_DATE_EPOCH;
+if (epoch !== undefined && (!/^\d+$/.test(epoch) || Number(epoch) > 8640000000000)) {
+  throw new Error('SOURCE_DATE_EPOCH must be a non-negative Unix timestamp in seconds.');
+}
+
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // The bundler is rolldown - the one vite 8 itself uses, so no new dependency enters the
 // tree for the extension build. It lives in frontend/node_modules; this file lives
@@ -100,5 +107,5 @@ for (const f of ['background.js', 'content.js', 'inject.js', 'popup.js']) {
 }
 
 writeFileSync(path.join(DIST, 'BUILD.txt'),
-  `Covex Wallet extension build (${TARGET})\n${new Date().toISOString()}\nEvery script is a self-contained bundle; nothing loads remotely.\n`);
+  `Covex Wallet extension build (${TARGET})\n${(epoch === undefined ? new Date() : new Date(Number(epoch) * 1000)).toISOString()}\nEvery script is a self-contained bundle; nothing loads remotely.\n`);
 console.log(`extension built into wallet/extension/${path.basename(DIST)}`);

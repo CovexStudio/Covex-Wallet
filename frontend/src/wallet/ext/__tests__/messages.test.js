@@ -88,8 +88,9 @@ describe('extension error envelopes', () => {
       'utf8',
     );
     expect(source).toContain('slot.reject(errorFromResponse(res))');
-    expect(source).toContain('reject(interruptedRequestError(');
-    expect(source).toContain('slot.reject(interruptedRequestError(slot.type, APPROVAL_CANCELLED_ERROR))');
+    expect(source).toContain('slot.reject(interruptedRequestError(slot.type, message))');
+    expect(source).toContain('setTimeout(() => interrupt(id, timeoutMessage)');
+    expect(source).toContain('for (const id of inflight.keys()) interrupt(id, APPROVAL_CANCELLED_ERROR)');
   });
 
   it('uses the same safe UNKNOWN envelope when the extension runtime rejects', () => {
@@ -97,7 +98,7 @@ describe('extension error envelopes', () => {
       new URL('../../../../../wallet/extension/src/content.js', import.meta.url),
       'utf8',
     );
-    expect(source).toContain('response: makeError(');
+    expect(source).toContain('response = makeError(');
     expect(source).toContain('interruptedRequestError(msg?.type');
   });
 

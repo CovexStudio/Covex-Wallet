@@ -122,13 +122,19 @@ export function errorFromResponse(response) {
   return error;
 }
 
-/** A response channel can disappear after the worker crossed a signing boundary. The page
- *  cannot prove whether that happened, so payment and signature calls fail conservatively. */
 /** Both payment types: a plain send and a send with a payment note share every payment rule. */
 export function isSendType(type) {
   return type === PAGE_MESSAGES.SEND_KASPA || type === PAGE_MESSAGES.SEND_KASPA_WITH_NOTE;
 }
 
+/** Only these calls can leave an outstanding authorization prompt. */
+export function isReviewRequest(type) {
+  return type === PAGE_MESSAGES.REQUEST_ACCOUNTS || type === PAGE_MESSAGES.SIGN_PSKT ||
+    type === PAGE_MESSAGES.SIGN_MESSAGE || isSendType(type);
+}
+
+/** A response channel can disappear after the worker crossed a signing boundary. The page
+ *  cannot prove whether that happened, so payment and signature calls fail conservatively. */
 export function interruptedRequestError(type, ordinaryMessage) {
   if (isSendType(type)) {
     const error = new Error(
