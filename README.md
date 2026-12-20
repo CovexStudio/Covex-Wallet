@@ -9,6 +9,14 @@
 
 A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, send a payment and review covenant transactions. The [hosted wallet](wallet/web/) and [extension](wallet/extension/) share the signing code. Each stores its own encrypted vault on the device.
 
+## Read your account on Covex
+
+Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. Open the menu for the full reading. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
+
+- **Refresh balance** requests a new reading. The hosted connection shows the address total. Pending payments and reserved inputs can reduce spendable funds. Check the wallet review before approving.
+- **Copy address** copies the entire address. Select the shortened address to inspect it or copy it manually.
+- **Switch account** shows the steps before disconnecting. Choose the new account in the wallet, reconnect and check its address. Disconnecting from the site cannot reverse a submitted payment.
+
 ## Funding a covenant
 
 **Build → Compile → Test → Fund → Studio → Design → Publish**

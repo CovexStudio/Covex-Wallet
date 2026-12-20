@@ -51,6 +51,20 @@ A hosted connection allows up to ten minutes for setup. The signature approval w
 4. Verify each returned signature for its intended public key and digest. Check the [lock encoding and response fields](signing.md#lock-encoding-and-compatibility). Reject any rewrite of the reviewed transaction. Inspect the [Covex verifier](https://github.com/CovexStudio/Covex/blob/main/frontend/src/lib/verifyPlanSignatures.js).
 5. Track submission by transaction ID. An accepted relay response and on-chain confirmation are separate observations. See [pending inputs](../frontend/src/wallet/core/pendingChain.js) and the [hosted send journal](../frontend/src/wallet/hosted/sendJournal.js).
 
+### If a payment response goes missing
+
+```mermaid
+flowchart TD
+    P["Review interrupted"] --> Q{"Could submission have started?"}
+    Q -->|No| S["Discard the request and verify the current account"]
+    Q -->|Yes or uncertain| J["Keep inputs reserved and inspect the payment journal"]
+    J --> T{"Receipt or transaction found?"}
+    T -->|Yes| U["Track the original transaction and confirmation"]
+    T -->|Unknown| V["Reconcile the outpoints and mempool before retrying"]
+```
+
+A connection or a page reload can restore a public address. Neither grants authority to sign again. An explicit rejection ends the request. See [returning to the app](signing.md#returning-to-the-app) for response handling and the distinction between signing and payment.
+
 ## Troubleshooting
 
 | Symptom | Action |
