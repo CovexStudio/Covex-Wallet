@@ -151,9 +151,6 @@ function varBytes(bytes) {
   return concatBytes(u64le(bytes.length), bytes);
 }
 
-const PAYLOAD_DIGEST_KEY = new TextEncoder().encode('PayloadDigest');
-const TRANSACTION_REST_KEY = new TextEncoder().encode('TransactionRest');
-const TRANSACTION_V1_ID_KEY = new TextEncoder().encode('TransactionV1Id');
 
 function keyedBlake3(bytes, keyStr) {
   const key = new Uint8Array(32);

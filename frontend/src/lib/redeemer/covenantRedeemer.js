@@ -1633,31 +1633,10 @@ export async function verifyAndSignDeploy(plan, privKeyHex, opts = {}) {
   return { signatures };
 }
 
-/**
- * Broadcast a fully-signed transaction to the Kaspa network without Covex infrastructure.
- *
- * REST FIRST, wRPC AS FALLBACK, and why (2026-08-17): the original implementation opened a
- * WebSocket to pinned public wRPC URLs with kaspa-wasm's DEFAULT ConnectOptions, whose Retry
- * strategy blocks and retries FOREVER when the endpoint is dead - so with both pinned URLs
- * unreachable, the Recover page's "Sign & broadcast" click simply never returned. The public
- * REST API (`POST /transactions`) is plain HTTPS: it fails fast, needs no WebSocket, and is
- * the exact submission path the wallet core proved live on mainnet (wallet/core/broadcast.js,
- * phase 3 owner round). So the REST submit is now the primary path, and the wRPC WebSocket
- * walk survives only as a fallback with a BOUNDED connect (strategy 'fallback' + timeout),
- * for the case where the REST API is down but a node WebSocket is reachable.
- *
- * A NODE VERDICT IS FINAL: when the REST API relays the node's own rejection of this exact
- * transaction (fee shortfall, script failure - HTTP 4xx with the node's words), that error is
- * thrown as-is and the wRPC fallback is NOT tried, because any node would repeat the verdict.
- * Callers that adapt (the fee retry in Recover.jsx) parse the message they need out of it.
- *
- * @param {object} signedTx   - a Transaction whose input signatureScripts are assembled
- * @param {string} networkId  - 'mainnet' | 'mainnet-1'
- * @param {{ nodeUrl?: string, nodeUrls?: string[], fetchImpl?: typeof fetch }} [opts]
- *        - pin specific wRPC node URL(s) for the fallback walk (Resolver tried last);
- *          fetchImpl is test injection for the REST path.
- * @returns {Promise<string>} the broadcast transaction id
- */
+// Use the same input reservation and acceptance rules as the wallet. A lost
+// REST response can mean a successful payment. Never switch to a different
+// transport after an ambiguous submission. A caller selecting wRPC up front
+// can pass restUrls: [] to avoid sending a POST.
 export const BROADCAST_NETWORKS = Object.freeze(['mainnet', 'mainnet-1']);
 
 /** The public mainnet REST API's transaction-submit endpoint (the wallet core's proven path). */
@@ -1677,7 +1656,7 @@ export function restBroadcastEndpoints(opts = {}) {
   if (opts && Array.isArray(opts.restUrls)) return opts.restUrls.filter(Boolean);
   return [sameOriginBroadcastUrl(), MAINNET_REST_BROADCAST_URL];
 }
-/** REST submit is bounded so a stalled API falls through to the wRPC walk, never hangs. */
+/** Includes body consumption even when fetch ignores cancellation. */
 const REST_BROADCAST_TIMEOUT_MS = 10000;
 /** Each wRPC connect attempt is bounded; the wasm default would retry a dead endpoint forever. */
 const WRPC_CONNECT_TIMEOUT_MS = 5000;
@@ -1697,6 +1676,14 @@ export function restTransactionFromSigned(signedTx) {
   if (typeof s === 'string') s = JSON.parse(s);
   if (!s || !Array.isArray(s.inputs) || !Array.isArray(s.outputs)) {
     throw new Error('restTransactionFromSigned: unrecognized serialized-transaction shape');
+  }
+  if ((s.version ?? 0) !== 0 || s.outputs.some(o => o.covenant) || s.inputs.some(i => i.computeBudget != null)) {
+    throw new Error('Recovery supports version 0 only. A version 1 covenant needs the indexed replay path.');
+  }
+  function exact(value) {
+    if ((typeof value === 'number' && !Number.isSafeInteger(value)) || !['number', 'bigint', 'string'].includes(typeof value) ||
+        !/^\d+$/.test(String(value)) || BigInt(value) > 0xffffffffffffffffn) throw new Error('Invalid or rounded transaction integer.');
+    return BigInt(value) > BigInt(Number.MAX_SAFE_INTEGER) ? String(value) : Number(value);
   }
   const spkOf = (o) => {
     const spk = o && o.scriptPublicKey;
@@ -1720,16 +1707,16 @@ export function restTransactionFromSigned(signedTx) {
     transaction: {
       version: Number(s.version ?? 0),
       inputs: s.inputs.map((i) => ({
-        previousOutpoint: { transactionId: String(i.transactionId), index: Number(i.index) },
+        previousOutpoint: { transactionId: String(i.transactionId), index: exact(i.index) },
         signatureScript: String(i.signatureScript || ''),
-        sequence: Number(i.sequence ?? 0),
+        sequence: exact(i.sequence ?? 0),
         sigOpCount: Number(i.sigOpCount ?? 1),
       })),
       outputs: s.outputs.map((o) => ({
-        amount: String(o.value),
+        amount: String(exact(o.value)),
         scriptPublicKey: spkOf(o),
       })),
-      lockTime: Number(s.lockTime ?? 0),
+      lockTime: exact(s.lockTime ?? 0),
       subnetworkId: String(s.subnetworkId || '0'.repeat(40)),
       payload: String(s.payload || ''),
     },
@@ -1737,146 +1724,83 @@ export function restTransactionFromSigned(signedTx) {
   };
 }
 
-// One REST submit. Throws with `nodeVerdict: true` on any outcome where a second submission
-// path must NOT be tried: the node refused this exact tx, or the endpoint answered ambiguously
-// (the tx may already be accepted; only the explorer knows). A same-origin failure that carries
-// no verdict (the site's node is down: 503; no API on this host: 404/405; rate limited: 429;
-// any other 5xx) throws WITHOUT the flag so the walk moves on to the public endpoint.
-async function broadcastRestOnce(url, restTx, opts = {}) {
-  const doFetch = (opts && opts.fetchImpl) || fetch;
-  const isSameOrigin = url !== MAINNET_REST_BROADCAST_URL;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), REST_BROADCAST_TIMEOUT_MS);
-  let res;
+async function boundedRpc(operation, ms, signal) {
+  signal?.throwIfAborted();
+  let timer;
+  let abort;
   try {
-    res = await doFetch(url, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(restTx),
-      signal: ctrl.signal,
-    });
+    return await Promise.race([
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Kaspa node timed out.')), ms);
+        abort = () => reject(signal.reason);
+        signal?.addEventListener('abort', abort, { once: true });
+      }),
+      operation(),
+    ]);
   } finally {
     clearTimeout(timer);
+    signal?.removeEventListener('abort', abort);
   }
-  const bodyText = await res.text();
-  if (!res.ok) {
-    const words = bodyText.slice(0, 500);
-    if (isSameOrigin && res.status === 504) {
-      // The site's node took the transaction and went silent: it MAY be in the mempool.
-      // Submitting it elsewhere would either double-spend the same coins or come back as a
-      // misleading "already known" rejection, so this is final.
-      const err = new Error(`The Covex node took the transaction but did not answer in time; the broadcast outcome is UNKNOWN. Check the covenant address on an explorer before doing anything else. ${words}`);
-      err.nodeVerdict = true;
-      throw err;
-    }
-    if (isSameOrigin && res.status !== 400) {
-      // No verdict from the site (it could not relay); the public endpoint is asked next.
-      const err = new Error(`${url} could not relay the transaction (HTTP ${res.status}): ${words}`);
-      err.noRelay = true;
-      throw err;
-    }
-    // Surface the node's own words verbatim: they name the real reason (fee shortfall,
-    // script failure), and the fee-adaptive caller parses its number out of them.
-    const err = new Error(`The node rejected the transaction (HTTP ${res.status}): ${words}`);
-    if (res.status >= 400 && res.status < 500) err.nodeVerdict = true;
-    throw err;
-  }
-  let parsed;
-  try {
-    parsed = JSON.parse(bodyText);
-  } catch {
-    const err = new Error('The node answered but not with JSON; the broadcast outcome is UNKNOWN. Check the covenant address on an explorer before doing anything else.');
-    err.nodeVerdict = true;
-    throw err;
-  }
-  const txid = parsed && (parsed.transactionId || parsed.txId || parsed.tx_id);
-  if (typeof txid !== 'string' || !/^[0-9a-f]{64}$/i.test(txid)) {
-    const err = new Error('The node accepted but returned no readable transaction id; verify the covenant address on an explorer before doing anything else.');
-    err.nodeVerdict = true;
-    throw err;
-  }
-  return txid.toLowerCase();
-}
-
-// Walk the REST endpoints in order (the site's relay, then the public API). A verdict from
-// either is final; anything else moves on, and the last transport-level error is what the
-// caller sees if nothing answered.
-async function broadcastRest(restTx, opts = {}) {
-  const urls = restBroadcastEndpoints(opts);
-  let lastErr = null;
-  for (let i = 0; i < urls.length; i += 1) {
-    try {
-      return await broadcastRestOnce(urls[i], restTx, opts);
-    } catch (e) {
-      if (e && e.nodeVerdict) throw e;
-      lastErr = e;
-      if (i < urls.length - 1) {
-        console.warn(`[broadcast] ${urls[i]} gave no verdict (${e && e.message ? e.message.slice(0, 120) : 'network error'}); trying ${urls[i + 1]}`);
-      }
-    }
-  }
-  throw lastErr || new Error('No REST endpoint answered the broadcast.');
 }
 
 export async function broadcast(signedTx, networkId, opts = {}) {
   if (!BROADCAST_NETWORKS.includes(networkId)) {
     throw new Error(`broadcast: unsupported networkId '${networkId}' (expected one of ${BROADCAST_NETWORKS.join(', ')})`);
   }
-
-  // 1) REST first (fail-fast HTTPS; the proven path): the site's own relay, then the public
-  //    API. A node verdict from either is FINAL.
-  let restErr;
-  try {
-    return await broadcastRest(restTransactionFromSigned(signedTx), opts);
-  } catch (e) {
-    if (e && e.nodeVerdict) throw e;
-    restErr = e; // transport-level only (both APIs unreachable/stalled/5xx): try the wRPC walk
+  const rest = restTransactionFromSigned(signedTx);
+  if (!rest.transaction.inputs.length || !rest.transaction.outputs.length) throw new Error('Missing recovery coins.');
+  const { broadcastTransaction, transactionIdFor } = await import('../../wallet/core/broadcast.js');
+  const endpoints = restBroadcastEndpoints(opts);
+  if (endpoints.length) {
+    return broadcastTransaction(rest, {
+      endpoints, fetchImpl: opts.fetchImpl, signal: opts.signal,
+      timeoutMs: opts.timeoutMs ?? REST_BROADCAST_TIMEOUT_MS,
+    });
   }
 
-  const k = await loadWasm();
-  const { RpcClient, Resolver } = k;
-
-  // 2) wRPC fallback walk: caller-pinned node URL(s) first, then the public Resolver. Only
-  // the fully-signed tx is sent (its sig + any revealed preimage are public on-chain anyway);
-  // the private key never touches this path.
-  const pinned = [];
-  if (opts && Array.isArray(opts.nodeUrls)) pinned.push(...opts.nodeUrls.filter(Boolean));
-  if (opts && opts.nodeUrl) pinned.push(opts.nodeUrl);
-  const makers = pinned.map((url) => () => new RpcClient({ url, networkId }));
-  // Resolver fallback: the public Resolver serves mainnet nodes.
-  makers.push(() => new RpcClient({ resolver: new Resolver(), networkId }));
-
-  let lastErr = null;
-  for (const make of makers) {
-    let rpc = null;
-    try {
-      rpc = make();
-      // BOUNDED connect: the wasm default (Retry strategy) blocks forever on a dead
-      // endpoint, which is exactly the hang this function exists to prevent.
-      await rpc.connect({
-        blockAsyncConnect: true,
-        strategy: 'fallback',
-        timeoutDuration: WRPC_CONNECT_TIMEOUT_MS,
-      });
-      const res = await rpc.submitTransaction({ transaction: signedTx, allowOrphan: false });
-      return res.transactionId || res.txId || res;
-    } catch (e) {
-      lastErr = e;
-    } finally {
-      if (rpc) {
-        try {
-          await rpc.disconnect();
-        } catch {
-          /* best effort */
+  // Explicit direct-node mode. Only connection failures may try another node.
+  const { pendingChain } = await import('../../wallet/core/pendingChain.js');
+  const id = transactionIdFor(rest);
+  return pendingChain.submit(id, rest.transaction, async () => {
+    const { RpcClient, Resolver } = await boundedRpc(loadWasm, 15000, opts.signal);
+    const pinned = [...(opts.nodeUrls || []), opts.nodeUrl].filter(Boolean).slice(0, 4);
+    const makers = pinned.map(url => () => new RpcClient({ url, networkId }));
+    makers.push(() => new RpcClient({ resolver: new Resolver(), networkId }));
+    for (const make of makers) {
+      let rpc;
+      let submitted = false;
+      try {
+        opts.signal?.throwIfAborted();
+        rpc = make();
+        await boundedRpc(() => rpc.connect({
+          blockAsyncConnect: true, strategy: 'fallback', timeoutDuration: WRPC_CONNECT_TIMEOUT_MS,
+        }), WRPC_CONNECT_TIMEOUT_MS, opts.signal);
+        const info = await boundedRpc(() => rpc.getServerInfo(), WRPC_CONNECT_TIMEOUT_MS, opts.signal);
+        if (!BROADCAST_NETWORKS.includes(String(info.networkId)) || info.isSynced !== true) continue;
+        if (JSON.stringify(restTransactionFromSigned(signedTx)) !== JSON.stringify(rest)) {
+          throw new Error('Recovery transaction changed during connection.');
         }
+        opts.signal?.throwIfAborted();
+        submitted = true;
+        const res = await boundedRpc(() => rpc.submitTransaction({ transaction: signedTx, allowOrphan: false }),
+          REST_BROADCAST_TIMEOUT_MS, opts.signal);
+        if (res?.error || res?.accepted === false || res?.submitted === false ||
+            String(res?.transactionId ?? res?.txId ?? res).toLowerCase() !== id) throw new Error('Unconfirmed submission.');
+        return id;
+      } catch {
+        if (submitted) {
+          const err = new Error(`Submission outcome unknown. Check transaction ${id} in the explorer before trying again.`);
+          err.outcomeUnknown = true;
+          err.txid = id;
+          throw err;
+        }
+        opts.signal?.throwIfAborted();
+      } finally {
+        if (rpc) await boundedRpc(() => rpc.disconnect(), 1000).catch(() => {});
       }
     }
-  }
-  // REST and every node + the Resolver failed. Surface an honest, actionable error: the
-  // signed tx is complete and can still be broadcast via Sign-and-export from any node.
-  const restDetail = restErr && restErr.message ? restErr.message : String(restErr || 'not attempted');
-  const detail = lastErr && lastErr.message ? lastErr.message : String(lastErr || 'no node reachable');
-  throw new Error(`Could not reach a Kaspa node to broadcast on ${networkId} (REST: ${restDetail}; wRPC: ${detail}). The transaction is fully signed - use Sign & export and submit it from any node or block explorer.`);
+    throw new Error('No synchronized mainnet node answered. Nothing was sent. You can use Sign & export.');
+  });
 }
 
 /**

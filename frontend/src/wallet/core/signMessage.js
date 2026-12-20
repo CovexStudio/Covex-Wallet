@@ -186,7 +186,6 @@ function looksLikeTxDomain(b, depth = 0) {
   }
   return false;
 }
-const startsWithTxTagText = (b) => looksLikeTxDomain(b);
 /** Throws the refusal when a message may not be signed as a message. Checks the options first. */
 export function assertMessageSignable(message, rawOpts) {
   const opts = messageOptions(rawOpts);

@@ -550,6 +550,24 @@ export function deployPlanPreActivationSighashes(plan, opts = {}) {
   }));
 }
 
+
+/** REST transaction for local ID calculation. Only reconstructed v0 fields leave this module.
+ * No signing data is needed to derive the funding transaction ID. */
+export function reviewedDeployTransaction(plan, opts) {
+  const { inputs, outputs, payloadHex } = deployPlanRebuild(plan, opts);
+  return {
+    version: DEPLOY_TX_VERSION, lockTime: String(DEPLOY_LOCK_TIME), gas: String(DEPLOY_GAS),
+    payload: payloadHex,
+    inputs: inputs.map(({ transactionId, index, sequence }) => ({
+      previousOutpoint: { transactionId, index }, sequence: String(sequence),
+    })),
+    outputs: outputs.map(({ valueSompi, scriptVersion, scriptHex }) => ({
+      amount: String(valueSompi),
+      scriptPublicKey: { scriptPublicKey: scriptHex, version: scriptVersion },
+    })),
+  };
+}
+
 // The shared fail-closed rebuild both of the above run. Returns the locally DERIVED inputs,
 // outputs and payload for the funding transaction, or throws. Everything it returns is derived
 // from the user's own intent (the redeem, the funding key, the connected address, the stake);

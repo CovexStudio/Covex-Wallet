@@ -15,7 +15,6 @@ import {
   deriveKip22Key,
 } from '../kip22.js';
 
-const fromHex = (hex) => Uint8Array.from(hex.match(/.{2}/g).map((b) => parseInt(b, 16)));
 const seed = mnemonicSeed(entropyMnemonic(new Uint8Array(16)));
 
 describe('KIP-22 P2PKH via P2SH', () => {
