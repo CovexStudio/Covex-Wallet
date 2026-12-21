@@ -3,6 +3,7 @@
 // state, collects input, and relays. Money-copy rule: every number the user must see
 // before a signature exists is shown on the preview, in KAS and in sompi.
 
+import { setExplorerLink } from '../../../frontend/src/wallet/core/explorer.js';
 import { POPUP_MESSAGES, makeRequest } from '../../../frontend/src/wallet/ext/messages.js';
 import { messageOptions } from '../../../frontend/src/wallet/core/signMessage.js';
 import { APPROVAL_STORE_KEY, approvalRemainingMs } from '../../../frontend/src/wallet/ext/approvalContract.js';
@@ -322,9 +323,7 @@ function renderPending(items, state) {
         : 'Dismiss it, return to the site, and start the request again.';
       if (recoveredSend) {
         const explorer = document.createElement('a');
-        explorer.href = `https://explorer.kaspa.org/txs/${recoveredSend.txid}`;
-        explorer.target = '_blank';
-        explorer.rel = 'noreferrer';
+        setExplorerLink(explorer, 'transaction', recoveredSend.txid, 'mainnet');
         explorer.textContent = 'Check this transaction on the explorer';
         div.append(explorer);
       }
@@ -511,9 +510,7 @@ function renderWalletOperations(items) {
     const row = document.createElement('div');
     row.className = 'row';
     const explorer = document.createElement('a');
-    explorer.href = item.explorerUrl;
-    explorer.target = '_blank';
-    explorer.rel = 'noreferrer';
+    setExplorerLink(explorer, 'transaction', item.txid, 'mainnet');
     explorer.textContent = 'Check on explorer';
     row.append(explorer);
     if (!['signed', 'broadcasting'].includes(item.state)) {
@@ -673,9 +670,7 @@ function renderSendPreview(params, preview) {
       const done = document.createElement('p');
       done.textContent = `Broadcast accepted: ${txid}`;
       const link = document.createElement('a');
-      link.href = `https://explorer.kaspa.org/txs/${txid}`;
-      link.target = '_blank';
-      link.rel = 'noreferrer';
+      setExplorerLink(link, 'transaction', txid, 'mainnet');
       link.textContent = 'View on the explorer';
       box.append(done, link);
       const state = await call(POPUP_MESSAGES.GET_STATE, {});
@@ -744,8 +739,7 @@ function renderCovenantPreview(input, preview) {
       const done = document.createElement('p');
       done.textContent = `Claim broadcast accepted: ${txid}`;
       const link = document.createElement('a');
-      link.href = `https://explorer.kaspa.org/txs/${txid}`;
-      link.target = '_blank'; link.rel = 'noreferrer'; link.textContent = 'View on the explorer';
+      setExplorerLink(link, 'transaction', txid, 'mainnet'); link.textContent = 'View on the explorer';
       box.append(done, link);
     } catch (e) { confirm.disabled = false; showError(e); }
   };

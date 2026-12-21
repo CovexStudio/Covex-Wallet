@@ -755,7 +755,7 @@ describe('spending and signing', () => {
     ));
     const unknown = Object.assign(new Error(
       `The broadcast outcome is UNKNOWN for transaction ${'ab'.repeat(32)}. `
-      + `Check https://explorer.kaspa.org/txs/${'ab'.repeat(32)} before sending again.`,
+      + `Check https://kaspa.stream/transactions/${'ab'.repeat(32)} before sending again.`,
     ), { outcomeUnknown: true, txid: 'ab'.repeat(32) });
 
     expect(router.rejectApproval(item.id, unknown)).toEqual({ settled: true, approved: false });

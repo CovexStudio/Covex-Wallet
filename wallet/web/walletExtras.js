@@ -12,6 +12,7 @@
 //
 // Nothing here touches keys, the vault, signing or the origin checks.
 
+import { setExplorerLink } from '../../frontend/src/wallet/core/explorer.js';
 import { formatKas, middleTruncate, contactName, addContact } from './walletView.js';
 import { parsePaymentText, kasNumberFromText, priceFromAnswer, usdText, initialOf } from './walletExtrasLogic.js';
 
@@ -250,8 +251,7 @@ export function mountWalletExtras(deps) {
 
     const actions = el('div', 'tx-actions');
     const explorer = el('a', 'tx-action');
-    explorer.href = 'https://explorer.kaspa.org/txs/' + d.txid;
-    explorer.target = '_blank'; explorer.rel = 'noreferrer';
+    setExplorerLink(explorer, 'transaction', d.txid, 'mainnet');
     explorer.append(el('span', '', 'View on the explorer'), icon(ICONS.external, 16));
     if (cp && accepted && d.dir !== 'self' && !$('send-form').hidden) {
       const again = el('button', 'tx-action is-primary');

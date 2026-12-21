@@ -95,11 +95,11 @@ cpSync(path.join(HERE, 'icons'), path.join(DIST, 'icons'), { recursive: true });
 // string-literal restriction is deliberate: a URL the code could ever load is always a
 // quoted string, while the unminified bundles carry bare doc-reference URLs in library
 // comments (@noble cites the BIP340 paper), which load nothing and stay welcome.
-const ALLOWED = ['https://api.kaspa.org', 'https://explorer.kaspa.org'];
+const ALLOWED = ['https://api.kaspa.org', 'https://kaspa.stream'];
 for (const f of ['background.js', 'content.js', 'inject.js', 'popup.js']) {
   const src = readFileSync(path.join(DIST, f), 'utf8');
   const urls = [...src.matchAll(/["'`](https?:\/\/[^\s"'`]+)/g)].map((m) => m[1]);
-  const bad = urls.filter((u) => !ALLOWED.some((a) => u.startsWith(a)));
+  const bad = urls.filter((u) => !ALLOWED.some((a) => (u === a || u.startsWith(a + '/'))));
   if (bad.length > 0) {
     console.error(`REFUSING TO BUILD: ${f} carries unexpected URL string literals:\n  ${bad.join('\n  ')}`);
     process.exit(1);

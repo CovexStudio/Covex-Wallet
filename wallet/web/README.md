@@ -11,6 +11,10 @@ Open [wallet.covex.studio](https://wallet.covex.studio) directly to manage a loc
 
 The hosted vault uses browser storage on the wallet origin. Back up the recovery words offline. Clearing browser data can remove the encrypted vault and local payment records. The extension has its own storage.
 
+## Explorer links
+
+The hosted wallet and extension use the same local checks for mainnet links to [Kaspa.stream](https://kaspa.stream). Following a link shares the selected public address or transaction ID with the explorer. The wallet constructs the link locally from the identifier, including when a payment outcome is uncertain. Check the original transaction ID and output index before acting. A missing entry or an unknown status does not establish that a payment failed.
+
 ## Build and check
 
 Follow the [shared tooling guide](https://github.com/CovexStudio/Covex-Wallet#build-and-test). From `Covex/frontend`, with Playwright engines installed, run

@@ -256,7 +256,7 @@ describe('hosted send journal money boundary', () => {
       .rejects.toMatchObject({ outcomeUnknown: true, txid: TXID });
     expect(journal.find(INTENT).state).toBe('unknown');
     await expect(journal.submit({ intent: INTENT, restTransaction: REST_TX }))
-      .rejects.toThrow(/check https:\/\/explorer\.kaspa\.org\/txs\//i);
+      .rejects.toThrow(/check https:\/\/kaspa\.stream\/transactions\//i);
     expect(broadcast).toHaveBeenCalledTimes(1);
   });
 

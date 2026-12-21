@@ -138,7 +138,7 @@ const FAIL_REASON = {
 
 const OPEN_REASON = {
   OpIfDup: 'OpIfDup keeps the value and sometimes copies it. The witness size follows that value.',
-  OpZkPrecompile: 'OpZkPrecompile pops a tag, a verifying key, a proof, a count, and that many inputs, then pushes true. This page does not build a proof.',
+  OpZkPrecompile: 'OpZkPrecompile is for historical inspection only. Kaspa discourages new use. This page does not build a proof.',
   OpCheckMultiSigECDSA: 'OpCheckMultiSigECDSA pops the key count and the signature count from the stack.',
   OpCheckMultiSig: 'OpCheckMultiSig pops the key count and the signature count from the stack.',
   OpCheckMultiSigVerify: 'OpCheckMultiSigVerify pops the key count and the signature count from the stack.',

@@ -135,7 +135,7 @@ describe('broadcastTransaction - the walk', () => {
     let error;
     try { await broadcastTransaction(REST_TX, opts(allDown)); } catch (caught) { error = caught; }
     expect(error).toMatchObject({ outcomeUnknown: true, txid: TXID });
-    expect(error.message).toMatch(/outcome is UNKNOWN.*explorer\.kaspa\.org.*before doing anything else/i);
+    expect(error.message).toMatch(/outcome is UNKNOWN.*kaspa\.stream\/transactions\/[a-f0-9]{64} before doing anything else/i);
     expect(allDown.calls).toEqual([SITE]);
   });
 

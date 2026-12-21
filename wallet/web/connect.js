@@ -15,6 +15,7 @@
 // The wallet stays fully usable as a normal wallet while a site is connected; the request card
 // appears over whatever screen is showing and disappears when it is answered.
 
+import { setExplorerLink } from '../../frontend/src/wallet/core/explorer.js';
 import { createHostedRouter } from '../../frontend/src/wallet/hosted/hostedRouter.js';
 import {
   HOSTED_KINDS,
@@ -178,15 +179,9 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     renderRecentActivity();
   }
 
-  function transactionExplorer(txid) {
-    return `https://explorer.kaspa.org/txs/${txid}`;
-  }
-
   function appendTransactionLink(parent, txid, label = 'View on the explorer') {
     const link = document.createElement('a');
-    link.href = transactionExplorer(txid);
-    link.target = '_blank';
-    link.rel = 'noreferrer';
+    setExplorerLink(link, 'transaction', txid, 'mainnet');
     link.textContent = label;
     parent.append(link);
   }
@@ -287,9 +282,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       detail.textContent = `${exactKas(operation.intent.sompi).replace(/ \([^)]*\)$/, '')} - ${stateLabel}`;
       copy.append(title, detail);
       const link = document.createElement('a');
-      link.href = transactionExplorer(operation.txid);
-      link.target = '_blank';
-      link.rel = 'noreferrer';
+      setExplorerLink(link, 'transaction', operation.txid, 'mainnet');
       link.textContent = 'View';
       row.append(icon, copy, link);
       recentActivitySurface.append(row);

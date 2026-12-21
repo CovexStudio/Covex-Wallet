@@ -11,6 +11,7 @@
 //
 // Only public transaction data is stored. Seed material and private keys never enter this file.
 
+import { explorerTxUrl } from '../core/explorer.js';
 import { broadcastTransaction, transactionIdFor } from '../core/broadcast.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
 
@@ -138,7 +139,7 @@ function unknownOutcome(operation, detail = operation.error) {
   const prefix = detail || 'The node did not return a final verdict.';
   const error = new Error(
     `${prefix} The broadcast outcome is UNKNOWN for transaction ${operation.txid}. `
-      + `Check https://explorer.kaspa.org/txs/${operation.txid} before sending again.`,
+      + `Check ${explorerTxUrl(operation.txid, 'mainnet')} before sending again.`,
   );
   error.outcomeUnknown = true;
   error.txid = operation.txid;

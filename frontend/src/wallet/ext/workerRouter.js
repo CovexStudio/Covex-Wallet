@@ -15,6 +15,7 @@
 //
 // chrome.* never appears here: the worker entry injects { runtimeId, openApprovalUi }.
 
+import { explorerTxUrl } from '../core/explorer.js';
 import { PAGE_MESSAGES, POPUP_MESSAGES, isReviewRequest, envelopeDefect, makeResponse, makeError } from './messages.js';
 import {
   APPROVAL_CANCELLED_ERROR,
@@ -622,7 +623,7 @@ export function createWorkerRouter({
     const prefix = detail || 'The previous send did not receive a final node verdict.';
     const error = new Error(
       `${prefix} The broadcast outcome is UNKNOWN for transaction ${operation.txid}. `
-        + `Check https://explorer.kaspa.org/txs/${operation.txid} before retrying.`,
+        + `Check the explorer at ${explorerTxUrl(operation.txid, 'mainnet')} before retrying.`,
     );
     error.outcomeUnknown = true;
     error.txid = operation.txid;
@@ -633,7 +634,7 @@ export function createWorkerRouter({
     const error = new Error(detail || (
       `A matching payment receipt is still retained for transaction ${operation.txid}. `
         + 'The wallet cannot tell whether this request is a retry or a separate payment. '
-        + `Check https://explorer.kaspa.org/txs/${operation.txid} before sending again.`
+        + `Check ${explorerTxUrl(operation.txid, 'mainnet')} before sending again.`
     ));
     error.acceptedReceipt = true;
     error.txid = operation.txid;
@@ -1057,7 +1058,7 @@ export function createWorkerRouter({
         updatedAt: operation.updatedAt,
         expiresAt: operation.expiresAt,
         error: operation.error,
-        explorerUrl: `https://explorer.kaspa.org/txs/${operation.txid}`,
+        explorerUrl: explorerTxUrl(operation.txid, 'mainnet'),
       }));
   }
 

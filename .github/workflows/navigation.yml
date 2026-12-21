@@ -1,0 +1,30 @@
+name: Wallet navigation
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  navigation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22.22.0
+          package-manager-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: CovexStudio/Covex
+          ref: 20bba758ed3873738cbc331fb844ce9c3a5226d6
+          path: .tooling
+          sparse-checkout: frontend
+          persist-credentials: false
+      - run: |
+          npm ci --prefix .tooling/frontend --ignore-scripts --no-fund --no-audit
+          ln -s "$PWD/.tooling/frontend/node_modules" frontend/node_modules
+          node scripts/check-explorer.mjs

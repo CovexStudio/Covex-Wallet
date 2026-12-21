@@ -133,7 +133,7 @@ if (existsSync(path.join(HERE, 'fonts'))) cpSync(path.join(HERE, 'fonts'), path.
 // so the property it actually protects (nothing here can load or call an unexpected URL) holds.
 const ALLOWED = [
   'https://api.kaspa.org',
-  'https://explorer.kaspa.org',
+  'https://kaspa.stream',
   'https://covex.studio',
   'https://www.covex.studio',
   'http://localhost:5173',
@@ -142,7 +142,7 @@ const ALLOWED = [
   'http://www.w3.org/2000/svg',
 ];
 const src = readFileSync(path.join(DIST, 'app.js'), 'utf8');
-const bad = [...src.matchAll(/["'`](https?:\/\/[^\s"'`]+)/g)].map((m) => m[1]).filter((u) => !ALLOWED.some((a) => u.startsWith(a)));
+const bad = [...src.matchAll(/["'`](https?:\/\/[^\s"'`]+)/g)].map((m) => m[1]).filter((u) => !ALLOWED.some((a) => (u === a || u.startsWith(a + '/'))));
 if (bad.length > 0) {
   console.error(`REFUSING TO BUILD: app.js carries unexpected URL string literals:\n  ${bad.join('\n  ')}`);
   process.exit(1);

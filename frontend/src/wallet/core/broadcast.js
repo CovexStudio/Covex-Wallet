@@ -26,6 +26,7 @@ import { pendingChain } from './pendingChain.js';
 import { COLLIDED_COPY, isCollidedSpend } from './collidedSpend.js';
 import { blake2b } from '@noble/hashes/blake2b';
 import { blake3 } from '@noble/hashes/blake3';
+import { explorerTxUrl } from './explorerTx.js';
 
 export const PUBLIC_REST_BROADCAST_URL = 'https://api.kaspa.org/transactions';
 
@@ -235,10 +236,10 @@ export function transactionIdFor(restTransaction) {
 }
 
 function unknownOutcomeError(detail, txid, cause) {
-  const explorer = `https://explorer.kaspa.org/txs/${txid}`;
+  const explorer = explorerTxUrl(txid, 'mainnet');
   const err = new Error(
     `${detail} The broadcast outcome is UNKNOWN for transaction ${txid}. `
-      + `Check ${explorer} before doing anything else. Retrying may create another payment.`,
+      + `Check the explorer at ${explorer} before doing anything else. Retrying may create another payment.`,
   );
   err.outcomeUnknown = true;
   err.txid = txid;

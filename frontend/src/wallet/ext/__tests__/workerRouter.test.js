@@ -1582,7 +1582,7 @@ describe('popup flows ride the same router', () => {
     expect(reopened.result.walletOperations).toEqual([
       expect.objectContaining({
         kind: 'send', state: 'accepted', txid,
-        explorerUrl: `https://explorer.kaspa.org/txs/${txid}`,
+        explorerUrl: `https://kaspa.stream/transactions/${txid}`,
       }),
     ]);
     const duplicate = await second.route(

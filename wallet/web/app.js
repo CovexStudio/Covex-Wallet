@@ -18,6 +18,7 @@
 // localStorage. While signed in, persistUnlock keeps a wrapped copy of the live secret so a
 // refresh stays in the wallet until the user confirms Log out. Keys never leave the device.
 
+import { setExplorerLink } from '../../frontend/src/wallet/core/explorer.js';
 import { createSessionKeyring, VAULT_STORE_KEY, UNLOCK_SESSION_KEY } from '../../frontend/src/wallet/ext/sessionKeyring.js';
 import { createVaultRoster, MAX_WALLETS, ROSTER_STORE_KEY } from '../../frontend/src/wallet/ext/vaultRoster.js';
 import { startConnectSurface } from './connect.js';
@@ -465,7 +466,7 @@ async function refresh({ state: knownState = null, focusScreen = null, preserveE
       $('address').dataset.full = state.address;
       $('address').title = state.address;
       setReceiveAddress(state.address);
-      $('history-explorer').href = `https://explorer.kaspa.org/addresses/${state.address}`;
+      setExplorerLink($('history-explorer'), 'address', state.address, 'mainnet');
       renderConnectedSites();
       renderAddressBook();
       if (historyAddress !== state.address) void loadHistory(state.address);
@@ -1414,9 +1415,7 @@ function renderSendPreview(params, preview) {
         : error.message;
       if (receipt && /^[0-9a-f]{64}$/.test(error.txid)) {
         const link = document.createElement('a');
-        link.href = `https://explorer.kaspa.org/txs/${error.txid}`;
-        link.target = '_blank';
-        link.rel = 'noreferrer';
+        setExplorerLink(link, 'transaction', error.txid, 'mainnet');
         link.textContent = 'Check transaction';
         result.append(' ', link);
       }
@@ -1551,8 +1550,7 @@ function finishedTx(box, label, txid) {
   id.textContent = middleTruncate(txid, 12, 10);
   id.title = txid;
   const link = document.createElement('a');
-  link.href = `https://explorer.kaspa.org/txs/${txid}`;
-  link.target = '_blank'; link.rel = 'noreferrer'; link.textContent = 'View on the explorer';
+  setExplorerLink(link, 'transaction', txid, 'mainnet'); link.textContent = 'View on the explorer';
   const status = document.createElement('p');
   status.className = 'tx-status';
   status.setAttribute('role', 'status');
@@ -1685,9 +1683,7 @@ function historyUnavailable(list, address) {
 function explorerAddressLink(address) {
   const link = document.createElement('a');
   link.className = 'chip-button';
-  link.href = `https://explorer.kaspa.org/addresses/${encodeURIComponent(address)}`;
-  link.target = '_blank';
-  link.rel = 'noreferrer';
+  setExplorerLink(link, 'address', address, 'mainnet');
   link.textContent = 'View in explorer';
   return link;
 }
@@ -1742,9 +1738,7 @@ function paintHistory(rows, address, more) {
     const row = document.createElement('a');
     const net = BigInt(item.netSompi);
     row.className = `activity-row history-row dir-${item.direction}${item.covenant ? ' is-covenant' : ''}${item.accepted ? '' : ' state-pending'}`;
-    row.href = `https://explorer.kaspa.org/txs/${item.txid}`;
-    row.target = '_blank';
-    row.rel = 'noreferrer';
+    setExplorerLink(row, 'transaction', item.txid, 'mainnet');
     // walletExtras opens these in an in-app details sheet; a new-tab click still opens the explorer.
     Object.assign(row.dataset, { txid: item.txid, net: item.netSompi, dir: item.direction, time: String(item.timeMs || 0), cp: item.counterparty || '', accepted: item.accepted ? '1' : '0', covenant: item.covenant ? '1' : '0' });
     const icon = document.createElement('span');
