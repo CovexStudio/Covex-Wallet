@@ -3520,6 +3520,7 @@ main input[type=text]:focus, main input[type=password]:focus, main textarea:focu
   font: 600 14px/1 var(--font-sans); box-shadow: 0 18px 40px -16px rgba(0, 0, 0, 0.9);
   transform: translate(-50%, 8px); opacity: 0; transition: opacity 180ms ease, transform 180ms ease; pointer-events: none;
 }
+.wallet-toast[hidden] { display: none; }
 .wallet-toast svg { color: var(--accent); }
 .wallet-toast.is-in { opacity: 1; transform: translate(-50%, 0); }
 .wallet-toast.is-out { opacity: 0; transform: translate(-50%, 8px); }
@@ -4244,3 +4245,144 @@ html[data-wallet-style="kaspa"] :is(.wallet-hero,.list-card,.transaction-form,.r
 }
 #send-preview .preview-actions.single-action { grid-template-columns: minmax(0, 1fr); }
 #send-preview .tx-status:not([hidden]) { margin: 0 0 12px; }
+
+/* The home summary owns the Kaspa asset. History gets the entire second column. */
+.wallet-shell .balance-heading,
+.wallet-shell .balance-heading .balance-caption,
+.wallet-shell .balance-units,
+.wallet-shell .activity-search,
+.wallet-shell .activity-results {
+  display: flex;
+  align-items: center;
+}
+.wallet-shell .balance-heading { justify-content: space-between; gap: 8px; }
+.wallet-shell .balance-heading .balance-caption {
+  gap: 9px; margin: 0; text-align: left; letter-spacing: -.01em;
+  color: var(--review-ink) !important; font: 600 15px/1.3 var(--font-sans) !important;
+}
+.balance-heading .asset-mark.kaspa-mark { width: 26px; height: 26px; flex: none; }
+.balance-units { background: rgba(0,0,0,.24); border: 1px solid var(--k-edge); border-radius: 12px; }
+.balance-units button, #history-clear {
+  min-height: 44px !important; min-width: 46px; width: auto; margin: 0; padding: 0 11px !important;
+  background: transparent !important; border: 0 !important; border-radius: 11px !important;
+  font: 600 13px/1 var(--font-sans) !important; box-shadow: none !important;
+  color: var(--review-muted) !important;
+}
+.balance-units button[aria-pressed="true"], #history-clear:hover {
+  background: var(--k-soft) !important; color: var(--accent) !important;
+}
+.balance-units button:hover { color: var(--review-ink) !important; }
+.wallet-shell :is(.balance[hidden], #history-list[hidden], #history-tools[hidden], #history-clear[hidden], .history-row[hidden]) { display: none !important; }
+.wallet-shell .wallet-hero .balance:not([hidden]) {
+  justify-content: flex-start; align-items: baseline; margin: 18px 0 0 !important; text-align: left;
+  font: 620 24px/1.15 var(--font-sans) !important; letter-spacing: -.03em;
+}
+.wallet-shell .balance .balance-num { font-size: clamp(24px, 10.4cqi, 42px); letter-spacing: -.045em; }
+.wallet-shell .balance[data-digits="medium"] .balance-num { font-size: clamp(18px, 8cqi, 34px); }
+.wallet-shell .balance[data-digits="long"] .balance-num { font-size: clamp(15px, 6cqi, 26px); }
+.wallet-shell .balance .balance-unit { font: 550 15px/1.25 var(--font-sans); color: var(--review-muted); letter-spacing: 0; }
+.wallet-shell .wallet-hero .balance-meta {
+  display: flex; flex-wrap: wrap; justify-content: flex-start; gap: 4px 12px;
+  min-height: 44px; margin: 4px 0 0 !important;
+}
+.wallet-shell .balance-fiat { margin: 0; color: var(--review-muted); font-weight: 500; }
+.wallet-shell .balance-fiat::before { content: '≈ '; }
+.wallet-shell .balance-meta .balance-live { margin: 0 0 0 auto; font-variant-numeric: tabular-nums; }
+.wallet-shell #quick-refresh { min-width: 44px; min-height: 44px !important; padding: 0 !important; color: var(--review-muted) !important; }
+.wallet-shell #quick-refresh svg { width: 18px; height: 18px; }
+.wallet-shell #quick-refresh span { display: none; }
+main[data-screen="wallet"] .wallet-shell .wallet-hero .addr-row {
+  display: grid !important; grid-template-columns: minmax(0,1fr) auto; gap: 8px; width: 100%;
+  margin: 10px 0 0 !important; padding: 3px 3px 3px 14px !important; border-radius: 13px !important;
+}
+.wallet-shell .wallet-hero #address {
+  text-align: left; min-width: 0; width: 100%; padding: 0 !important; margin: 0;
+  background: transparent !important; border: 0 !important; border-radius: 4px !important; box-shadow: none !important;
+  height: auto; min-height: 44px !important; color: var(--review-ink) !important;
+  font: 500 13px/1.5 var(--font-mono) !important; overflow-wrap: anywhere; white-space: normal;
+}
+.wallet-shell #address:hover { text-decoration: underline; text-underline-offset: 3px; }
+.wallet-shell .wallet-hero .copy-button { min-width: 66px; padding: 0 9px !important; border-radius: 10px !important; }
+main[data-screen="wallet"] .wallet-shell .wallet-hero .quick-actions {
+  grid-template-columns: repeat(3,minmax(0,1fr)); gap: 8px !important; margin: 18px 0 0 !important;
+}
+.wallet-shell .wallet-hero .quick-actions button.quick-action {
+  flex-direction: row; gap: 6px; justify-content: center; border-radius: 12px !important;
+  min-height: 50px !important; background: var(--k-glass) !important; border: 1px solid var(--k-edge) !important;
+}
+.wallet-shell .wallet-hero .quick-actions button.quick-action.is-send {
+  background: var(--accent) !important; color: var(--accent-ink) !important; border-color: transparent !important;
+}
+#app .wallet-shell .wallet-hero .quick-actions button .quick-icon {
+  width: 18px !important; height: 18px !important; color: inherit !important;
+  border: none !important; background: transparent !important;
+}
+.wallet-shell .quick-icon svg { width: 18px; height: 18px; }
+.wallet-shell .quick-actions button:hover { filter: brightness(1.13); }
+.wallet-shell .wallet-hero button:focus-visible, .wallet-shell #history-tools :focus-visible {
+  outline: 2px solid var(--accent) !important; outline-offset: 2px !important;
+}
+#history-heading { font: 620 20px/1.25 var(--font-sans) !important; letter-spacing: -.03em !important; }
+#history-tools { margin-bottom: 14px; }
+.activity-filters { display: grid; grid-template-columns: minmax(0,1fr) minmax(115px, 23%); gap: 10px; }
+.activity-search { position: relative; margin: 0; min-width: 0; }
+.activity-search svg { position: absolute; left: 13px; width: 18px; height: 18px; pointer-events: none; color: var(--review-muted); }
+#history-search, #history-filter {
+  min-width: 0; width: 100%; min-height: 46px; margin: 0;
+  padding: 0 12px; color: var(--review-ink); background-color: var(--k-glass);
+  border: 1px solid var(--review-line); border-radius: 12px; font: 500 14px/1.2 var(--font-sans);
+}
+#history-search { padding-left: 39px; }
+#history-filter { padding-right: 24px; cursor: pointer; }
+.activity-results { justify-content: space-between; gap: 8px; color: var(--review-muted); font-size: 13px; line-height: 1.4; }
+#history-clear { color: var(--accent) !important; white-space: nowrap; }
+.activity-results:has(#history-clear:not([hidden])) { margin-bottom: -6px; }
+#history-list .activity-row { padding-block: 16px; }
+#history-list .activity-icon { width: 34px; height: 34px; background: var(--k-glass); }
+#history-list .dir-in .activity-icon { color: var(--accent); background: var(--k-soft); border-color: transparent; }
+#history-list .state-pending .activity-copy small > span:first-child { color: #eec784; }
+#history-list .activity-side { min-width: 0; overflow-wrap: anywhere; }
+#history-list .activity-amount { white-space: normal; }
+#history-list .history-row:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px; }
+.setup .setup-points li { display: grid; grid-template-columns: 74px 1fr; gap: 12px; }
+.setup .setup-points li span { width: auto; font: 600 14px/1.55 var(--font-sans); white-space: nowrap; }
+@media (min-width: 900px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-shell .wallet-hero { padding: 24px !important; }
+  main[data-screen="wallet"] .wallet-stage { grid-template-columns: minmax(340px, 39%) minmax(0,1fr); }
+}
+@media (max-width: 899px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-shell .wallet-hero { padding: 15px !important; }
+  .wallet-shell .wallet-hero .balance:not([hidden]) { margin-top: 10px !important; }
+  #history-list .activity-row { padding: 13px; }
+  #history-search { font-size: 16px; }
+}
+@container (max-width: 340px) {
+  .wallet-shell .wallet-hero .quick-actions button.quick-action { flex-direction: column; min-height: 60px !important; }
+  .balance-units button { padding: 0 8px !important; }
+  .wallet-shell .balance-heading .balance-caption { gap: 6px; font-size: 14px !important; }
+  .wallet-shell .balance-heading .kaspa-mark { width: 22px; height: 22px; }
+  .wallet-shell .wallet-hero #address { font-size: 12px !important; }
+}
+@media (max-width: 360px), (max-height: 650px) {
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .wallet-shell .wallet-hero { padding: 11px !important; }
+  main[data-screen="wallet"] .wallet-shell .wallet-hero .addr-row { margin-top: 4px !important; }
+  main[data-screen="wallet"] .wallet-shell .wallet-hero .quick-actions { margin-top: 10px !important; }
+}
+.activity-type { position: relative; }
+.activity-type svg { position: absolute; top: 50%; right: 7px; width: 16px; height: 16px; transform: translateY(-50%); pointer-events: none; }
+.activity-type #history-filter { appearance: none; background-image: none; padding-inline: 10px 24px; }
+#history-toggle { display: none; }
+@media (max-width: 899px) and (max-height: 680px) {
+  #history-toggle:not([hidden]) {
+    display: inline-flex; align-items: center; justify-content: center; min-height: 44px; margin-left: auto; margin-right: 8px; padding: 0 10px;
+    background: transparent; border: 0; border-radius: 9px; font-size: 13px; font-weight: 550; color: var(--accent);
+  }
+  #history-toggle[aria-expanded="true"] { background: var(--k-soft); }
+  .activity-heading:has(#history-toggle[aria-expanded="false"]) + #history-tools { display: none; }
+  .wallet-shell .wallet-hero .quick-actions button.quick-action { min-height: 46px !important; }
+  #app .wallet-shell .wallet-hero .quick-actions button .quick-icon { display: none; }
+  .wallet-shell .wallet-hero .balance:not([hidden]) { margin-top: 6px !important; }
+  .wallet-shell .wallet-hero .balance-meta { margin-top: 0 !important; }
+  #history-list .activity-row { padding-block: 7px; }
+  main[data-screen="wallet"][data-active-wallet-view="portfolio"] .activity-heading { margin-bottom: 4px; }
+}

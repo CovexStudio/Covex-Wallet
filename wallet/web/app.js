@@ -180,7 +180,7 @@ const SCREEN_HEADINGS = {
 };
 
 const FRESH_LEDE_FIRST = 'Keys stay on this device.';
-const FRESH_LEDE_EXTRA = 'This wallet is extra. Saved wallets stay on this device.';
+const FRESH_LEDE_EXTRA = 'Your other wallets stay saved on this device.';
 
 async function snapshotCurrentWallet(state = null) {
   const current = state || await kr.getState().catch(() => null);
@@ -461,8 +461,8 @@ async function refresh({ state: knownState = null, focusScreen = null, preserveE
       // real signal is whether a site is actually in conversation with this wallet. connect.js
       // also hides the card the moment a first message arrives.
       $('standalone-hint').hidden = !!(dapp && dapp.isHosted && dapp.isHosted());
-      $('address').textContent = middleTruncate(state.address, 14, 10);
-      $('address').dataset.open = 'false';
+      const expanded = $('address').getAttribute('aria-expanded') === 'true';
+      $('address').textContent = expanded ? state.address : middleTruncate(state.address, 12, 8);
       $('address').dataset.full = state.address;
       $('address').title = state.address;
       setReceiveAddress(state.address);
@@ -558,6 +558,7 @@ function resetBalanceView(address) {
   historyToken++;
   historyLoading = false;
   historyAddress = '';
+  resetActivityTools(true);
   $('history-more').hidden = true;
   document.querySelector('.tx-sheet[open]')?.close();
   $('quick-refresh').disabled = false;
@@ -565,6 +566,10 @@ function resetBalanceView(address) {
   $('receive-amount').value = '';
   $('receive-qr').replaceChildren();
   $('address').dataset.full = '';
+  $('address').dataset.open = 'false';
+  $('address').setAttribute('aria-expanded','false');
+  $('receive-address-toggle').setAttribute('aria-expanded','false');
+  $('receive-address-toggle').title = 'Tap to show the full address';
   $('address').textContent = '';
   $('address').removeAttribute('title');
   setReceiveAddress('');
@@ -577,25 +582,42 @@ function resetBalanceView(address) {
   if (balance) {
     balance.removeAttribute('aria-busy');
     balance.dataset.state = 'loading';
-    balance.textContent = '…';
+    balance.textContent = 'Loading';
   }
-  if ($('asset-kas-amount')) $('asset-kas-amount').textContent = '…';
+  $('asset-kas-amount').replaceChildren();
+  selectBalanceUnit(false);
   if ($('send-available')) $('send-available').textContent = 'Loading...';
   if ($('balance-live')) $('balance-live').hidden = true;
   const list = $('history-list');
   if (list) list.replaceChildren(historyLoadingRows());
 }
 
-/** Big number plus a smaller unit, and the same amount in the Assets row. */
-function paintBalance(sompi) {
+// Presentation only. Send, QR requests and USD estimates continue to use KAS.
+function selectBalanceUnit(sompi) {
+  $('unit-kas').setAttribute('aria-pressed', String(!sompi));
+  $('unit-sompi').setAttribute('aria-pressed', String(sompi));
+  const exact = sompi && $('balance').dataset.state === 'ready';
+  $('balance').hidden = exact;
+  $('asset-kas-amount').hidden = !exact;
+}
+$('unit-kas').onclick = () => selectBalanceUnit(false);
+$('unit-sompi').onclick = () => selectBalanceUnit(true);
+
+function paintAmount(target, value, label) {
   const num = document.createElement('span');
   num.className = 'balance-num';
-  num.textContent = formatKas(sompi, { unit: false });
+  num.textContent = value;
   const unit = document.createElement('span');
   unit.className = 'balance-unit';
-  unit.textContent = 'KAS';
-  $('balance').replaceChildren(num, unit);
-  $('asset-kas-amount').textContent = formatKas(sompi);
+  unit.textContent = label;
+  target.dataset.digits = value.length > 18 ? 'long' : value.length > 13 ? 'medium' : 'short';
+  target.replaceChildren(num, document.createTextNode(' '), unit);
+}
+
+function paintBalance(sompi) {
+  paintAmount($('balance'), formatKas(sompi, { unit: false }), 'KAS');
+  paintAmount($('asset-kas-amount'), sompi.toLocaleString('en-US'), 'sompi');
+  selectBalanceUnit($('unit-sompi').getAttribute('aria-pressed') === 'true');
 }
 
 
@@ -653,7 +675,8 @@ async function loadBalance(address, { quiet = false } = {}) {
     if (token !== balanceToken) return false;
     $('balance').dataset.state = 'unknown';
     $('balance').textContent = 'Unavailable';
-    $('asset-kas-amount').textContent = 'Unavailable';
+    $('asset-kas-amount').replaceChildren();
+    selectBalanceUnit($('unit-sompi').getAttribute('aria-pressed') === 'true');
     $('send-available').textContent = 'Unavailable';
     stampBalanceLive(false);
     return false;
@@ -1074,7 +1097,7 @@ function paintReceiveQr() {
     note.dataset.level = '';
     note.textContent = typeof amt === 'bigint'
       ? `Asks for ${sompiToKasText(amt)} KAS. Check the amount in the paying wallet.`
-      : 'Any Kaspa wallet can scan this to pay you.';
+      : 'Scan with a compatible Kaspa wallet.';
   }
   if (!invalid) {
     try { renderReceiveQr($('receive-qr'), uri); } catch (e) { showError(e); }
@@ -1094,7 +1117,8 @@ $('address').addEventListener('click', () => {
   if (!full) return;
   const open = el.dataset.open !== 'true';
   el.dataset.open = String(open);
-  el.textContent = open ? full : middleTruncate(full, 14, 10);
+  el.setAttribute('aria-expanded', String(open));
+  el.textContent = open ? full : middleTruncate(full, 12, 8);
 });
 $('copy-receive-link').onclick = async () => {
   try {
@@ -1641,6 +1665,7 @@ async function loadHistory(address, { quiet = false } = {}) {
   } catch {
     if (token !== historyToken || historyAddress !== address) return;
     $('history-more').hidden = true;
+    resetActivityTools(false);
     historyUnavailable(list, address);
     return false;
   } finally {
@@ -1725,10 +1750,75 @@ function historyEmpty(list, address) {
   list.append(box);
 }
 
+// Search only the current address's loaded public rows. In particular a query
+// never becomes a network request or a saved setting on another account.
+function resetActivityTools(clear) {
+  $('history-tools').hidden = true;
+  $('history-toggle').hidden = true;
+  $('history-matches').textContent = '';
+  $('history-list').hidden = false;
+  $('history-list').setAttribute('aria-live', 'polite');
+  if (clear) {
+    $('history-toggle').setAttribute('aria-expanded', 'false');
+    $('history-search').value = '';
+    $('history-filter').value = 'all';
+  }
+}
+
+function hasActivityFilter() {
+  return !!$('history-search').value.trim() || $('history-filter').value !== 'all';
+}
+
+function filterActivity() {
+  if ($('history-tools').hidden) return;
+  const query = $('history-search').value.trim().toLowerCase();
+  const kind = $('history-filter').value;
+  const list = $('history-list');
+  const rows = list.querySelectorAll('.history-row');
+  const names = new Map(query ? readAddressBook().map(entry => [entry.address, entry.name.toLowerCase()]) : []);
+  const active = hasActivityFilter();
+  if (active) $('history-toggle').setAttribute('aria-expanded','true');
+  list.setAttribute('aria-live', active ? 'off' : 'polite');
+  let matches = 0;
+  for (const row of rows) {
+    const {dir, accepted, covenant, txid, cp} = row.dataset;
+    const type = kind === 'all' || kind === dir || (kind === 'pending' && accepted !== '1') ||
+      (kind === 'covenant' && covenant === '1');
+    const found = !query || txid.includes(query) || cp.toLowerCase().includes(query) ||
+      names.get(cp)?.includes(query);
+    const hidden = !(type && found);
+    if (row.hidden !== hidden) row.hidden = hidden;
+    if (!hidden) matches++;
+  }
+  const report = matches ? matches + ' of ' + rows.length + ' loaded' : 'No matches in loaded activity';
+  $('history-matches').textContent = active ? report : '';
+  $('history-clear').hidden = !active;
+  list.hidden = matches === 0;
+}
+$('history-search').addEventListener('input', filterActivity);
+$('history-filter').addEventListener('change', filterActivity);
+$('history-toggle').onclick = () => {
+  const opening = $('history-toggle').getAttribute('aria-expanded') !== 'true';
+  $('history-toggle').setAttribute('aria-expanded', String(opening));
+  if (opening) $('history-search').focus();
+  else {
+    $('history-search').value = '';
+    $('history-filter').value = 'all';
+    filterActivity();
+  }
+};
+$('history-clear').onclick = () => {
+  $('history-search').value = '';
+  $('history-filter').value = 'all';
+  filterActivity();
+  $('history-search').focus({ preventScroll:true });
+};
+
 function paintHistory(rows, address, more) {
   const list = $('history-list');
   list.replaceChildren();
   if (!rows.length) {
+    resetActivityTools(true);
     historyEmpty(list, address);
     $('history-more').hidden = true;
     return;
@@ -1751,7 +1841,8 @@ function paintHistory(rows, address, more) {
     title.textContent = historyTitle(item);
     const detail = document.createElement('small');
     const who = item.counterparty ? (contactName(book, item.counterparty) || middleTruncate(item.counterparty, 10, 5)) : '';
-    for (const part of [item.accepted ? shortTime(item.timeMs) : 'Pending', who].filter(Boolean)) {
+    const when = item.accepted ? (item.timeMs ? shortTime(item.timeMs) : 'Accepted') : 'Pending';
+    for (const part of [when, who].filter(Boolean)) {
       const bit = document.createElement('span');
       bit.textContent = part;
       detail.append(bit);
@@ -1767,10 +1858,13 @@ function paintHistory(rows, address, more) {
     const chevron = document.createElement('span');
     chevron.className = 'activity-chevron';
     chevron.setAttribute('aria-hidden', 'true');
-    row.setAttribute('aria-label', `${historyTitle(item)}, ${formatKas(net, { sign: true })}, ${detail.textContent}. Opens the details.`);
+    row.setAttribute('aria-label', `${historyTitle(item)}, ${formatKas(net, { sign: true })}, ${[when, who].filter(Boolean).join(', ')}. Opens the details.`);
     row.append(icon, copy, side, chevron);
     list.append(row);
   }
+  $('history-tools').hidden = rows.length < 2 && !more && !hasActivityFilter();
+  $('history-toggle').hidden = $('history-tools').hidden;
+  filterActivity();
   $('history-more').hidden = !more || historyLimit >= 500;
   $('history-more').onclick = () => {
     historyLimit = Math.min(500, historyLimit + 30);
@@ -2073,6 +2167,8 @@ function activateSetupTab(name) {
   $('setup-tab-restore').classList.toggle('is-active', !create);
   $('setup-tab-create').setAttribute('aria-selected', String(create));
   $('setup-tab-restore').setAttribute('aria-selected', String(!create));
+  $('setup-tab-create').tabIndex = create ? 0 : -1;
+  $('setup-tab-restore').tabIndex = create ? -1 : 0;
   $('setup-create').hidden = !create;
   $('setup-restore').hidden = create;
   // The page title follows the tab, so Restore existing is not headed New wallet.
@@ -2081,6 +2177,15 @@ function activateSetupTab(name) {
 }
 $('setup-tab-create').onclick = () => activateSetupTab('create');
 $('setup-tab-restore').onclick = () => activateSetupTab('restore');
+for (const tab of ['create', 'restore']) {
+  $('setup-tab-' + tab).onkeydown = event => {
+    if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
+    event.preventDefault();
+    const next = event.key === 'Home' ? 'create' : event.key === 'End' ? 'restore' : tab === 'create' ? 'restore' : 'create';
+    activateSetupTab(next);
+    $('setup-tab-' + next).focus();
+  };
+}
 
 async function bootWallet() {
   try {
