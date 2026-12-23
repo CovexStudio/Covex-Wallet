@@ -1742,7 +1742,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       reviewFact(what, 'Signatures', `${review.cosign.signed} of ${review.cosign.needed} in`);
       if (review.cosign.waiting.length) reviewFact(what, 'Waiting on', review.cosign.waiting.join(', '));
     }
-    if (review.game) reviewFact(what, 'Game', review.game);
+    if (review.game) reviewFact(what, 'Covenant', review.game);
     reviewFact(what, 'Transaction', review.versionLabel || `Version ${review.version}`);
     if (review.site?.entryLabel) {
       reviewFact(what, 'Entry', review.site.entryLabel, { full: review.site.entry });
@@ -1798,11 +1798,11 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
 
     const gameValue = BigInt(review.gameValueSompi || '0');
     appendTotals(box, [
-      ...(review.isCovenant && gameValue > 0n ? [['Game value (stays in the covenant)', formatKas(review.gameValueSompi)]] : []),
+      ...(review.isCovenant && gameValue > 0n ? [['Covenant value (stays locked)', formatKas(review.gameValueSompi)]] : []),
       ...(review.covenantFee ? [[
         'Covenant fee (as the page describes it)',
         review.covenantFee.bps > 0 && gameValue > 0n
-          ? `${review.covenantFee.percent}, ${formatKas(review.covenantFee.ofGameValueSompi)} of the game value`
+          ? `${review.covenantFee.percent}, ${formatKas(review.covenantFee.ofGameValueSompi)} of the covenant value`
           : review.covenantFee.percent,
       ]] : []),
       ['From this wallet', formatKas(review.totals.fromWalletSompi)],

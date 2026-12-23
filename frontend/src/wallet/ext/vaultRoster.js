@@ -30,8 +30,8 @@ function normalize(raw) {
 
 export function previewAddress(address) {
   const raw = String(address || '').trim();
-  if (raw.length <= 18) return raw;
-  return `${raw.slice(0, 12)}...${raw.slice(-6)}`;
+  if (raw.length <= 26) return raw;
+  return `${raw.slice(0, 14)}\u2026${raw.slice(-10)}`;
 }
 
 export function defaultLabel(index) {

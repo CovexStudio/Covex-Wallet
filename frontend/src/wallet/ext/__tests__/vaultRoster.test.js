@@ -32,7 +32,7 @@ describe('vault roster', () => {
   it('parks the active vault so a second wallet can be created without erasing the first', async () => {
     const storage = memStorage({ [VAULT_STORE_KEY]: { blob: 'a' } });
     const roster = createVaultRoster(storage);
-    await roster.snapshotActive({ label: 'Savings', address: 'kaspa:qzndvzfdmma2q9zce0fszuencaqpjlds5h09xngrhkj0qav92rtzswaygcmk4' });
+    await roster.snapshotActive({ label: 'Savings', address: 'kaspa:qzndvzfdmma2q9zce0fszuencaqpjlds5h09xngrhkj0qav92rzswaygcmk4' });
     await roster.parkActiveForAdd();
     expect(await storage.get(VAULT_STORE_KEY)).toBeUndefined();
     const list = await roster.list();
@@ -77,8 +77,8 @@ describe('vault roster', () => {
   it('caps the roster', () => {
     expect(MAX_WALLETS).toBe(8);
     expect(defaultLabel(0)).toBe('Wallet 1');
-    expect(previewAddress('kaspa:qzndvzfdmma2q9zce0fszuencaqpjlds5h09xngrhkj0qav92rtzswaygcmk4'))
-      .toBe('kaspa:qzndvz...ygcmk4');
+    expect(previewAddress('kaspa:qzndvzfdmma2q9zce0fszuencaqpjlds5h09xngrhkj0qav92rzswaygcmk4'))
+      .toBe('kaspa:qzndvzfd\u2026zswaygcmk4');
     expect(ROSTER_STORE_KEY).toBe('covex.vault.roster.v1');
   });
 });

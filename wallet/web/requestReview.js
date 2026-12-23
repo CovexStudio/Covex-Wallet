@@ -248,16 +248,20 @@ export function reviewSignRequest({ txJsonString, options, walletAddresses, wall
     for (const x of list) { const k = key(x); m.set(k, { first: m.get(k)?.first || x, n: (m.get(k)?.n || 0) + 1, sum: (m.get(k)?.sum || 0n) + x.amountSompi }); }
     return [...m.values()];
   };
+  const hasWalletChange = fromWallet > 0n && toWallet > 0n && net < 0n;
+  if (hasWalletChange) {
+    plainLines.push(`Net leaving this wallet: ${formatKas(-net)} (uses ${formatKas(fromWallet)} from this wallet as the source and returns ${formatKas(toWallet)} change).`);
+  }
   for (const g of groupBy(inputs, (i) => `${i.kind}:${i.address}`)) {
     const coinsWord = g.n === 1 ? 'a coin' : `${g.n} coins`;
-    if (g.first.kind === 'yours') plainLines.push(`Takes ${formatKas(g.sum)} from this wallet (${coinsWord}).`);
+    if (g.first.kind === 'yours') plainLines.push(hasWalletChange ? `Uses ${formatKas(g.sum)} from this wallet (${coinsWord}) as the input coin.` : `Takes ${formatKas(g.sum)} from this wallet (${coinsWord}).`);
     else if (g.first.kind === 'covenant') plainLines.push(`Takes ${formatKas(g.sum)} from the covenant at ${short(g.first.address)} (${coinsWord}).`);
     else plainLines.push(`Takes ${formatKas(g.sum)} from another key's coin at ${short(g.first.address)}.`);
   }
   for (const o of outputs) {
     if (o.createsCovenant) plainLines.push(`Locks ${formatKas(o.amountSompi)} into a new covenant coin at ${short(o.address)}.`);
     else if (o.role === 'continues') plainLines.push(`Keeps ${formatKas(o.amountSompi)} locked under the covenant rules at ${short(o.address)}.`);
-    else if (o.role === 'yours') plainLines.push(`Pays ${formatKas(o.amountSompi)} to this wallet.`);
+    else if (o.role === 'yours') plainLines.push(hasWalletChange ? `Returns ${formatKas(o.amountSompi)} change to this wallet.` : `Pays ${formatKas(o.amountSompi)} to this wallet.`);
     else if (o.role === 'other-key') plainLines.push(`Pays ${formatKas(o.amountSompi)} to ${short(o.address)}, which is not this wallet.`);
     else if (o.role === 'other-script') plainLines.push(`Locks ${formatKas(o.amountSompi)} into another covenant or script at ${short(o.address)}.`);
     else plainLines.push(`Sends ${formatKas(o.amountSompi)} to a script Covex Wallet cannot read.`);
