@@ -65,6 +65,11 @@ if (commit !== 'dev' && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
   console.error('REFUSING TO BUILD: COVEX_COMMIT_SHA must be a full lowercase object id.');
   process.exit(1);
 }
+const walletCommit = String(process.env.COVEX_WALLET_COMMIT_SHA || '').trim().toLowerCase();
+if (walletCommit && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(walletCommit)) {
+  console.error('REFUSING TO BUILD: COVEX_WALLET_COMMIT_SHA must be a full lowercase object id.');
+  process.exit(1);
+}
 const protocolSource = readFileSync(path.join(HERE, '../../frontend/src/wallet/hosted/protocol.js'), 'utf8');
 const protocolMatch = protocolSource.match(/export const HOSTED_VERSION\s*=\s*(\d+)\s*;/);
 if (!protocolMatch) {
@@ -76,6 +81,7 @@ writeFileSync(path.join(DIST, 'build-info.json'), `${JSON.stringify({
   commit,
   protocol_version: protocolVersion,
   shell_hash: stamp,
+  ...(walletCommit ? { wallet_commit: walletCommit } : {}),
 })}\n`);
 const swPath = path.join(DIST, 'sw.js');
 const swSrc = readFileSync(swPath, 'utf8');
