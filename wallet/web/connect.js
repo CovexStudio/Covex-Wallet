@@ -192,13 +192,15 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     // A window a site opened for one request shows that request, not old receipts. Accepted
     // receipts stay in Recent activity on the wallet home; anything still unsettled (result
     // unknown, being checked, ready for recovery) keeps showing here because it guards money.
+    const approvalOpen = typeof document !== 'undefined' && document.body
+      && document.body.classList.contains('approval-open');
     const requestWindow = typeof document !== 'undefined' && document.body
       && document.body.classList.contains('request-mode');
     const shownOperations = requestWindow
       ? journalStatus.operations.filter((operation) => operation.state !== 'accepted')
       : journalStatus.operations;
     recoverySurface.textContent = '';
-    if (journalStatus.available && shownOperations.length === 0) {
+    if (approvalOpen || (journalStatus.available && shownOperations.length === 0)) {
       recoverySurface.hidden = true;
       return;
     }
@@ -608,6 +610,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     activeDecline = decline;
     setApprovalBackgroundInert(true);
     document.body.classList.add('approval-open');
+    renderTransactionRecovery();
     requestAnimationFrame(() => {
       if (!card.hidden && card.contains(sheet)) decline.focus({ preventScroll: true });
     });
@@ -619,6 +622,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     card.textContent = '';
     setApprovalBackgroundInert(false);
     document.body.classList.remove('approval-open');
+    renderTransactionRecovery();
     activeDecline = null;
     if (approvalRestoreFocus?.isConnected) approvalRestoreFocus.focus({ preventScroll: true });
     approvalRestoreFocus = null;

@@ -100,7 +100,20 @@ export function hostedWalletUsesFullTab(hostWindow) {
 }
 
 export function hostedWalletWindowFeatures(hostWindow) {
-  return hostedWalletUsesFullTab(hostWindow) ? '' : POPUP_FEATURES;
+  if (hostedWalletUsesFullTab(hostWindow)) return '';
+  try {
+    const w = 440;
+    const h = 860;
+    const sx = Number.isFinite(hostWindow?.screenX) ? hostWindow.screenX : (Number.isFinite(hostWindow?.screenLeft) ? hostWindow.screenLeft : 0);
+    const sy = Number.isFinite(hostWindow?.screenY) ? hostWindow.screenY : (Number.isFinite(hostWindow?.screenTop) ? hostWindow.screenTop : 0);
+    const ow = Number.isFinite(hostWindow?.outerWidth) && hostWindow.outerWidth > 0 ? hostWindow.outerWidth : 1280;
+    const oh = Number.isFinite(hostWindow?.outerHeight) && hostWindow.outerHeight > 0 ? hostWindow.outerHeight : 900;
+    const left = Math.max(0, Math.round(sx + Math.max(0, ow - w - 32)));
+    const top = Math.max(0, Math.round(sy + Math.max(0, Math.round((oh - h) / 2))));
+    return `${POPUP_FEATURES},left=${left},top=${top},resizable=yes,scrollbars=yes`;
+  } catch {
+    return POPUP_FEATURES;
+  }
 }
 // ONE name for the wallet window, everywhere. The name is what makes the window findable again
 // after the SITE page reloads: window.open with an empty URL and an existing name returns the
@@ -899,7 +912,13 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
 
   function openHostedWindow(url, name, features) {
     if (!gestureAllowsOpen()) return null;
-    try { return openWindow(url, name, features); } catch { return null; }
+    try {
+      const opened = openWindow(url, name, features);
+      if (opened && typeof opened.focus === 'function') {
+        try { opened.focus(); } catch { /* ignore */ }
+      }
+      return opened;
+    } catch { return null; }
   }
 
   function adoptWindow(create) {

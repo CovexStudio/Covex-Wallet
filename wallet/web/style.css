@@ -1105,6 +1105,7 @@ main[data-active-wallet-view]:not([data-active-wallet-view="portfolio"]) .wallet
   border-radius: 0;
 }
 body.approval-open { overflow: hidden; }
+body.approval-open .transaction-recovery, body.approval-open #transaction-recovery { display: none !important; }
 .approval-sheet {
   display: flex;
   width: min(100%, 440px);
