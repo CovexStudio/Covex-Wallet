@@ -4393,3 +4393,16 @@ main[data-screen="wallet"] .wallet-shell .wallet-hero .quick-actions {
   main .chip-button { min-height: 44px !important; }
   .appearance-choice { min-height: 44px !important; }
 }
+
+/* P4 (2026-12-24): tabular figures on the setup step numbers, and on desktop the two column
+   setup sits centred in the window so the lower half is balanced. Plain solid background stays. */
+.step-rail li span, .step-rail li.is-current span, .step-rail li.is-done span { font-variant-numeric: tabular-nums !important; }
+@media (min-width: 900px) {
+  main[data-screen="fresh"] > section.onboarding-shell.setup {
+    align-items: center;
+    min-height: calc(100dvh - 150px);
+    padding-top: 0;
+    padding-bottom: 24px;
+  }
+  main[data-screen="fresh"] .setup-aside { position: static; }
+}
