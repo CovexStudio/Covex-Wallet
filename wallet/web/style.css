@@ -4387,3 +4387,9 @@ main[data-screen="wallet"] .wallet-shell .wallet-hero .quick-actions {
   #history-list .activity-row { padding-block: 7px; }
   main[data-screen="wallet"][data-active-wallet-view="portfolio"] .activity-heading { margin-bottom: 4px; }
 }
+
+/* Phones: small tool pills and appearance choices are full 44 px tap targets. */
+@media (max-width: 640px) {
+  main .chip-button { min-height: 44px !important; }
+  .appearance-choice { min-height: 44px !important; }
+}
