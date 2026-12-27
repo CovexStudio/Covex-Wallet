@@ -1,7 +1,6 @@
-// collidedSpend.js. A spend that lost a race for the same coin (someone else's transaction took it
-// first) is refused whole by the node: nothing is taken. The node's own words for that are technical,
-// so the event site and Covex Wallet show this plain sentence instead and keep the node text aside.
-export const COLLIDED_COPY = 'Someone entered at the same moment. Nothing was taken. Sign again to enter.';
+// Missing inputs can come from contention, a displaced parent or a stale view.
+// The node's words alone cannot establish the user's balance or whether a retry is safe.
+export const COLLIDED_COPY = 'A coin needed for this transaction may no longer be available. Check your transaction history and refresh your balance before continuing.';
 const PATTERNS = [
   /already spent/i,
   /double[ -]?spend/i,
@@ -11,7 +10,7 @@ const PATTERNS = [
   /utxo[^.]*not found/i,
   /input[^.]*(spent|not found)/i,
 ];
-/** True when the text is the node refusing a spend because its coin was already taken. */
+/** Recognize reports of unavailable inputs without inferring which transaction succeeded. */
 export function isCollidedSpend(text) {
   const t = String(text || '');
   return PATTERNS.some((re) => re.test(t));

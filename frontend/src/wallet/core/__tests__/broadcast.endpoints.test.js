@@ -107,8 +107,12 @@ describe('broadcastTransaction - a single transport', () => {
 
   it('a public rejection is a final node verdict when no earlier POST lost its response', async () => {
     const rejected = fakeFetch({ [SITE]: res(404, 'no relay here'), [PUBLIC_REST_BROADCAST_URL]: res(400, 'orphan') });
-    // An orphan (the coin is gone) is a collided spend: plain words, code coin_moved, node text kept.
-    await expect(broadcastTransaction(REST_TX, {fetchImpl:rejected,apiBase:null})).rejects.toMatchObject({ nodeVerdict: true, code: 'coin_moved', nodeText: expect.stringMatching(/orphan/), message: 'Someone entered at the same moment. Nothing was taken. Sign again to enter.' });
+    // A missing input does not establish who moved it or whether a retry is safe.
+    await expect(broadcastTransaction(REST_TX, {fetchImpl:rejected,apiBase:null})).rejects.toMatchObject({
+      nodeVerdict:true, code:'coin_moved', nodeText:'orphan',
+      message:'A coin needed for this transaction may no longer be available. Check your transaction history and refresh your balance before continuing.',
+    });
+    expect(rejected.calls).toEqual([PUBLIC_REST_BROADCAST_URL]);
     const fee = fakeFetch({ [SITE]: res(404, 'no relay here'), [PUBLIC_REST_BROADCAST_URL]: res(400, 'fee too low') });
     await expect(broadcastTransaction(REST_TX, {fetchImpl:fee,apiBase:null})).rejects.toThrow(/HTTP 400.*fee too low/);
   });
