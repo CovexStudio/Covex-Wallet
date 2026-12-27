@@ -2093,6 +2093,12 @@ $('wallet-build').textContent = walletBuild.release ? walletBuild.shell_hash : '
 if (walletBuild.release) {
   void verifyWalletBuild().catch(() => {
     $('wallet-build').textContent = 'Reload to verify';
+    // Setup can be open before the settings panel with the build stamp is available.
+    const notice = $('setup-build-status');
+    if (notice) {
+      notice.classList.add('warn');
+      notice.textContent = 'We could not verify this wallet version. Reload this page to check again before entering wallet information.';
+    }
   });
 }
 
