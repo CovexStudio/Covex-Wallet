@@ -1433,7 +1433,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     row(accounting, 'Selected input total', exactKas(preview.totalInSompi));
     row(accounting, 'Change back', exactKas(preview.changeSompi));
     row(accounting, 'Folded dust', exactKas(preview.foldedDustSompi));
-    if (preview.feeQuote) row(accounting, 'Estimated fee floor', feeBasis(preview.feeQuote));
+    if (preview.feeQuote) row(accounting, 'Estimated fee floor', feeBasis(preview.feeQuote, preview));
     technical.append(summary, accounting);
     preview.inputs.forEach((input, index) => {
       technical.append(reviewBlock('tx-input', `Selected input ${index + 1}`, [

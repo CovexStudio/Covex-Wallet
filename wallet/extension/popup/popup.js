@@ -444,7 +444,7 @@ function renderPending(items, state) {
         detailLine(detail, 'Amount', exactKas(preview.amountSompi));
         detailLine(detail, 'Recipient', preview.to, true);
         detailLine(detail, 'Network fee', exactKas(preview.totalFeeSompi));
-        if (preview.feeQuote) detailLine(detail, 'Estimated fee floor', feeBasis(preview.feeQuote));
+        if (preview.feeQuote) detailLine(detail, 'Estimated fee floor', feeBasis(preview.feeQuote, preview));
         detailLine(detail, 'Change back', exactKas(preview.changeSompi));
         if (preview.foldedDustSompi !== '0') detailLine(detail, 'Dust folded into fee', exactKas(preview.foldedDustSompi));
         yes.disabled = false;
@@ -674,7 +674,7 @@ function renderSendPreview(params, preview, address) {
   row('To', preview.to);
   row('Amount', exactKas(preview.amountSompi));
   row('Network fee', exactKas(preview.totalFeeSompi));
-  if (preview.feeQuote) row('Estimated fee floor', feeBasis(preview.feeQuote));
+  if (preview.feeQuote) row('Estimated fee floor', feeBasis(preview.feeQuote, preview));
   row('Change back', exactKas(preview.changeSompi));
   if (preview.foldedDustSompi !== '0') {
     row('Dust folded into fee', `${preview.foldedDustSompi} sompi`);

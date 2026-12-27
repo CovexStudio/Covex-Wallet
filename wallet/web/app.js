@@ -1347,7 +1347,7 @@ function renderSendPreview(params, preview) {
   row(technicalList, 'Inputs', String(preview.inputs.length));
   if (preview.outputs?.[1]) row(technicalList, 'Change address', preview.outputs[1].address);
   if (preview.foldedDustSompi !== '0') row(technicalList, 'Dust folded into fee', `${preview.foldedDustSompi} sompi`);
-  if (preview.feeQuote) row(technicalList, 'Estimated fee floor', feeBasis(preview.feeQuote));
+  if (preview.feeQuote) row(technicalList, 'Estimated fee floor', feeBasis(preview.feeQuote, preview));
   technical.append(summary, technicalList);
   box.append(hero, dl, technical);
   const confirm = document.createElement('button');

@@ -245,10 +245,22 @@ export function claimWitnessBytes(redeemLen, sigOps, preimageLen = 0) {
 
 // Approval details explain the working rate, separately from any amount
 // actually paid. A detached request still needs a witness at finalization.
-export function feeBasis(quote) {
+export function feeBasis(quote, send) {
   const basis = 'v' + quote.version + ' · ' + quote.relayFloorSompi + ' sompi at ' +
     quote.sompiPerGram + ' sompi/g. ';
-  return basis + (quote.partial
-    ? 'Recheck the final witness before submitting.'
-    : 'Wallet target adds ' + quote.localMarginPercent + '%.');
+  if (quote.partial) return basis + 'Recheck the final witness before submitting.';
+  // The target follows the final output count. At the change threshold
+  // the applied base can still be the prior two-output fee, before dust.
+  if (send?.feeSompi != null && quote.recommendedSompi != null) {
+    const base = quantity(send.feeSompi,'base fee');
+    const target = quantity(quote.recommendedSompi,'wallet target');
+    if (base !== target) {
+      const folded = quote.outputCount === 1 && base > target && quote.policy &&
+        send.feePolicy === quote.policy && quantity(send.foldedDustSompi ?? 0,'folded dust') > 0n;
+      return basis + 'Wallet target is ' + target + ' sompi (+' + quote.localMarginPercent + '%). ' +
+        (folded ? 'The wallet kept a base fee of ' + base + ' sompi to avoid tiny change.'
+          : 'Selected base fee is ' + base + ' sompi.');
+    }
+  }
+  return basis + 'Wallet target adds ' + quote.localMarginPercent + '%.';
 }

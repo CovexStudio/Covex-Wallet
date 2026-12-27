@@ -79,6 +79,34 @@ describe('Wallet review before signature', () => {
     expect(wallet.buildSend(exact).preview.feeQuote.relayFloorSompi).toBe('162400');
     expect(wallet.buildSend(send).preview.feeQuote.relayFloorSompi).toBe('203600');
   });
+  it('distinguishes the applied base fee from the final one-output target at the change boundary', async () => {
+    const wallet = await ring();
+    const request = {...send,amountSompi:'496745501'};
+    const {preview} = wallet.buildSend(request);
+    expect(preview).toMatchObject({feeSompi:'254500',foldedDustSompi:'2999999',totalFeeSompi:'3254499',
+      feeQuote:{relayFloorSompi:'162400',recommendedSompi:'203000',paidFeeSompi:'3254499',outputCount:1}});
+    const explanation = feeBasis(preview.feeQuote,preview);
+    expect(explanation).toContain('Wallet target is 203000 sompi (+25%).');
+    expect(explanation).toContain('The wallet kept a base fee of 254500 sompi to avoid tiny change.');
+    const {restTransaction} = wallet.confirmSend(request);
+    expect(restTransaction.transaction.outputs.map(output=>output.amount)).toEqual([request.amountSompi]);
+    // At exactly the minimum change value the whole second output is preserved.
+    const exact = wallet.buildSend({...request,amountSompi:'496745500'}).preview;
+    expect(exact).toMatchObject({changeSompi:'3000000',foldedDustSompi:'0',totalFeeSompi:'254500',
+      feeQuote:{recommendedSompi:'254500',outputCount:2}});
+    expect(feeBasis(exact.feeQuote,exact)).toBe(feeBasis(exact.feeQuote));
+  });
+  it('does not describe an explicit fee or a detached estimate as automatic change handling', async () => {
+    const wallet = await ring();
+    const {preview} = wallet.buildSend({...send,feeSompi:'350000',amountSompi:'499649999'});
+    expect(preview).toMatchObject({feePolicy:'explicit',feeSompi:'350000',foldedDustSompi:'1'});
+    const explanation = feeBasis(preview.feeQuote,preview);
+    expect(explanation).toContain('Selected base fee is 350000 sompi.');
+    expect(explanation).not.toContain('tiny change');
+    const detached = {...preview.feeQuote,partial:true};
+    expect(feeBasis(detached,preview)).toBe(feeBasis(detached));
+    expect(feeBasis(detached,preview)).toMatch(/final witness/);
+  });
   it.each([{feeSompi:'10000'},{feeSompi:'399900000'},{amountSompi:'1'},{amountSompi:'3000000',utxos:[{...send.utxos[0],amountSompi:'6254500'}]}])(
     'blocks an uneconomic or unrelayable send %j before preview and signature', async change => {
       const wallet = await ring();
