@@ -217,7 +217,7 @@ export function createEdgeReadPacer({
   // Leave signing, submission and all other transports under caller control.
   async function rawPacedFetch(url, init, opts, share) {
     if (typeof window === 'undefined' || !window.addEventListener || String(init.method || 'GET').toUpperCase() !== 'GET' ||
-        !/\/(?:explore\/events|events\/templates|events|platform\/pending(?:\/[a-f0-9]{64})?|status|covenants)$/.test(String(url).split(/[?#]/, 1)[0])) {
+        !/\/(?:explore\/events|events\/templates|events|platform\/pending(?:\/[a-f0-9]{64})?|address\/[^/]+\/balance|status|covenants)$/.test(String(url).split(/[?#]/, 1)[0])) {
       return readWithRetries(url, init, opts, share);
     }
     const controller = new AbortController();
