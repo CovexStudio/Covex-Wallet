@@ -5,23 +5,16 @@
 // surface, so it lives here, with the same mainnet-only stance and the same exact-sompi
 // discipline.
 //
-// WHO IS ASKED, IN ORDER (owner decision, 2026-09-06). The site's own API first
-// (`POST /api/broadcast`, a relay that hands the already-signed transaction to the node the
-// site runs; it holds no key and signs nothing), then the public indexer's `POST /transactions`.
-// The public path is kept exactly because a wallet must be able to spend when this site is
-// down, and a page served by anything other than an http(s) origin (the browser extension) has
-// no same-origin API at all, so it starts at the public path. Callers may pin the list with
-// `opts.endpoints` or the site base with `opts.apiBase`.
-//
-// A missing relay (404/405) or explicit pre-submit disconnect allows fallback.
-// If a POST may have reached the node, stop immediately. Neither a transport
-// error nor an ambiguous HTTP response authorizes a second submission.
+// Select the site relay, hosted wallet relay or public API before submission.
+// An approval authorizes a single POST. No redirect, missing route, transport
+// failure or status reply may start another submission.
 // MAINNET ONLY (plan rule: the wallet refuses to operate on a testnet network id rather
 // than guessing). There is no testnet arm to fall through to.
 //
 // The public REST shape is proven live on mainnet (the phase 3 owner round); the same-origin
 // relay accepts that shape unchanged and answers with the same `transactionId` field.
 
+import { readSpendJson } from '../../lib/spendJson.js';
 import { pendingChain } from './pendingChain.js';
 import { COLLIDED_COPY, isCollidedSpend } from './collidedSpend.js';
 import { blake2b } from '@noble/hashes/blake2b';
@@ -36,7 +29,7 @@ export const PUBLIC_REST_BROADCAST_URL = 'https://api.kaspa.org/transactions';
 // at end of script execution"; proven live 2026-12-04). Such a transaction is therefore never
 // sent to the public path. It goes to the site's own keyless relay instead: `/broadcast-note`
 // (the wallet host proxies that one path to the site relay, because its own /api/ is the PRO
-// service) and then `/broadcast` (the site host). With no relay at all nothing is submitted.
+// service) or `/broadcast` (the site host). With no relay at all nothing is submitted.
 export const NOTE_RELAY_PATH = '/broadcast-note';
 
 /** True when the signed transaction carries a non-empty payload. */
@@ -67,7 +60,7 @@ export function sameOriginRelayPath(hostname = globalThis.location?.hostname) {
 }
 
 /**
- * The ordered endpoints one broadcast walks. Exported so the tests pin the order.
+ * Available routes in preference order. Only the first can be used by this approval.
  * @param {{ endpoints?: string[], apiBase?: string|null, relayPath?: string|null, payload?: boolean }} [opts]
  */
 export function broadcastEndpoints(opts = {}) {
@@ -83,7 +76,7 @@ export function broadcastEndpoints(opts = {}) {
   // A known relay path (pinned by the caller, or the wallet host's own) is the only relay asked.
   const relay = opts.relayPath !== undefined ? opts.relayPath : (sameOrigin ? sameOriginRelayPath() : null);
   if (withPayload) {
-    if (root) list.push(...(relay ? [`${root}${relay}`] : [`${root}${NOTE_RELAY_PATH}`, `${root}/broadcast`]));
+    if (root) list.push(`${root}${relay || '/broadcast'}`);
     return list;
   }
   if (root) list.push(`${root}${relay || '/broadcast'}`);
@@ -300,6 +293,7 @@ async function postWithTimeout(doFetch, url, restTransaction, externalSignal, ti
   const request = Promise.resolve().then(async () => {
     const response = await doFetch(url, {
       method: 'POST',
+      redirect: 'error',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(restTransaction),
       signal: controller.signal,
@@ -344,106 +338,110 @@ export async function broadcastTransaction(restTransaction, opts = {}) {
   const endpoints = broadcastEndpoints({ ...opts, payload: withPayload });
   const timeoutMs = broadcastTimeoutMs(opts.timeoutMs);
   if (endpoints.length === 0) {
-    throw new Error(withPayload
+    throw Object.assign(new Error(withPayload
       ? 'A transaction with a note needs the Covex relay, and none is reachable from here. Nothing was submitted.'
-      : 'No broadcast endpoint is configured. Nothing was submitted.');
+      : 'No broadcast endpoint is configured. Nothing was submitted.'), {beforeDispatch:true});
   }
   if (opts.signal?.aborted) throw opts.signal.reason || new DOMException('The broadcast was cancelled before submission.', 'AbortError');
   return pendingChain.submit(localTxid, restTransaction.transaction, () =>
-    relay(restTransaction, localTxid, opts, doFetch, withPayload, endpoints, timeoutMs));
+    relay(restTransaction, localTxid, opts, doFetch, endpoints[0], timeoutMs), opts.accountAddress);
 }
 
-async function relay(restTransaction, localTxid, opts, doFetch, withPayload, endpoints, timeoutMs) {
-  if (opts.signal?.aborted) throw opts.signal.reason || new DOMException('Submission cancelled.', 'AbortError');
-  let lastErr = null;
-  for (let i = 0; i < endpoints.length; i += 1) {
-    const url = endpoints[i];
-    const isPublic = url === PUBLIC_REST_BROADCAST_URL;
-    const isLast = i === endpoints.length - 1;
-    let res;
-    let bodyText;
-    try {
-      ({ response: res, bodyText } = await postWithTimeout(
-        doFetch,
-        url,
-        restTransaction,
-        opts.signal,
-        timeoutMs,
-      ));
-    } catch (e) {
-      if (e && e.name === 'AbortError') {
-        const detail = e.broadcastTimeout
-          ? `The broadcast endpoint did not return a verdict within ${timeoutMs} milliseconds.`
-          : 'The broadcast was interrupted before the node returned a verdict.';
-        throw unknownOutcomeError(detail, localTxid, e);
-      }
-      if (e?.broadcastResponseReadFailed) {
-        throw unknownOutcomeError('The node response ended before its verdict could be read.', localTxid, e);
-      }
-      throw unknownOutcomeError('The endpoint lost its response after the submission began.', localTxid, e);
+// The two supported relays have small, explicit verdict shapes. Unknown
+// fields can contradict either outcome and require an independent check.
+const idFields = ['transactionId','tx_id','transaction_id','txid','txId','submitted_tx_id'];
+const positiveFields = ['ok','success','accepted','submitted','is_accepted','isAccepted'];
+const uncertainFields = ['unknown','outcomeUnknown','outcome_unknown','pending','duplicate','contention',
+  'check_only','checkOnly','reorged','evicted','replaced','orphaned'];
+const verdictFields = new Set([...idFields,...positiveFields,...uncertainFields,'status','error','reason','rejected']);
+
+function definiteRejection(text, record) {
+  if (record && (record.reason || (record.rejected !== undefined && record.rejected !== true))) return false;
+  const words = text.trim();
+  if (!words || /[<>{}\r\n]/.test(words)) return false;
+  const withheld = /\bno transaction submitted\b/i.test(words);
+  const remaining = words.replace(/\bno transaction submitted\b/ig,'');
+  if (/\b(?:accepted|submitted|uncertain|duplicate|previously|mempool|unknown|pending|orphan pool|connection|transport|gateway|timeout|timed out|unavailable|already (?:known|in|exists|seen))\b/i.test(remaining)) return false;
+  return withheld || /^rejected transaction:\s*\S/i.test(words) ||
+    /^(?:fee too low|bad signature|invalid signature|orphan|missing (?:outpoint|input|utxo)|double[ -]?spend|already spent)\.?$/i.test(words);
+}
+
+async function relay(restTransaction, localTxid, opts, doFetch, url, timeoutMs) {
+  if (opts.signal?.aborted) throw Object.assign(abortError('Submission cancelled.'), {beforeDispatch:true});
+  let res;
+  let bodyText;
+  try {
+    ({ response: res, bodyText } = await postWithTimeout(
+      doFetch,
+      url,
+      restTransaction,
+      opts.signal,
+      timeoutMs,
+    ));
+  } catch (e) {
+    if (e && e.name === 'AbortError') {
+      const detail = e.broadcastTimeout
+        ? `The broadcast endpoint did not return a verdict within ${timeoutMs} milliseconds.`
+        : 'The broadcast was interrupted before the node returned a verdict.';
+      throw unknownOutcomeError(detail, localTxid, e);
     }
-    if (!res.ok) {
-      const words = bodyText.slice(0, 500);
-      if (res.status === 504) {
-        throw unknownOutcomeError(`A node took the transaction but did not answer in time. ${words}`, localTxid);
-      }
-      const publicClientVerdict = isPublic
-        && res.status >= 400 && res.status < 500
-        && res.status !== 408 && res.status !== 429;
-      if (res.status === 400 || publicClientVerdict) {
-        // Surface the node's own rejection verbatim: it names the real reason (fee too low,
-        // orphan, bad signature) and inventing a friendlier story would hide it.
-        // Someone else's transaction took the same coin first: the node refused this one whole, so
-        // nothing was taken. Plain words for that, the node text kept on nodeText.
-        if (isCollidedSpend(words)) {
-          const lost = finalError(COLLIDED_COPY);
-          lost.code = 'coin_moved';
-          lost.nodeText = words;
-          throw lost;
-        }
-        throw finalError(`The node rejected the transaction (HTTP ${res.status}): ${words}`);
-      }
-      let relay;
-      try { relay = JSON.parse(bodyText); } catch { /* a reverse proxy may return HTML */ }
-      const unavailable = !isPublic && (res.status === 404 || res.status === 405 ||
-        (res.status === 503 && (relay?.submitted === false ||
-          /^the node is not connected( |$)/i.test(String(relay?.error || '')))));
-      if (!unavailable) {
-        throw unknownOutcomeError(`The endpoint returned HTTP ${res.status} without a reliable verdict.`, localTxid);
-      }
-      lastErr = new Error(`The relay was unavailable (HTTP ${res.status}).`);
-      if (!isLast) console.warn(`[broadcast] could not relay (HTTP ${res.status}); trying the next endpoint`);
-      continue;
+    if (e?.broadcastResponseReadFailed) {
+      throw unknownOutcomeError('The node response ended before its verdict could be read.', localTxid, e);
     }
-    let parsed;
-    try {
-      parsed = JSON.parse(bodyText);
-    } catch {
-      throw unknownOutcomeError('The node answered but not with JSON.', localTxid);
-    }
-    const txid = parsed?.transactionId ?? parsed?.tx_id;
-    if (parsed?.success === false || parsed?.accepted === false || parsed?.submitted === false || parsed?.error ||
-        [parsed?.tx_id, parsed?.transaction_id].some(value => value != null && String(value).toLowerCase() !== localTxid)) {
-      throw unknownOutcomeError('The node returned inconsistent submission details.', localTxid);
-    }
-    if (typeof txid !== 'string' || !TXID_RE.test(txid.toLowerCase())) {
-      throw unknownOutcomeError('The node accepted but returned no readable transaction id.', localTxid);
-    }
-    if (txid.toLowerCase() !== localTxid) {
-      throw unknownOutcomeError(
-        `The node returned transaction id ${txid.toLowerCase()}, which does not match the signed transaction.`,
-        localTxid,
-      );
-    }
-    return localTxid;
+    throw unknownOutcomeError('The endpoint lost its response after the submission began.', localTxid, e);
   }
-  if (withPayload) {
-    // Every relay answered that it could not take it (404, 405, 4xx): nothing reached a node.
-    throw finalError(`The Covex relay could not take this transaction with a note. Nothing was submitted.${lastErr ? ` (${lastErr.message})` : ''}`);
+  let parsed;
+  try { parsed = readSpendJson(bodyText,64*1024); } catch {
+    // A public node may reply with a plain-text rejection. A malformed
+    // JSON body cannot be reinterpreted as a definite refusal.
+    if (typeof bodyText !== 'string' || bodyText.length > 64*1024 || /^\s*[\[{]/.test(bodyText)) {
+      throw unknownOutcomeError('The node returned an ambiguous submission record.', localTxid);
+    }
   }
-  throw unknownOutcomeError(
-    `No broadcast endpoint returned a verdict${lastErr ? ` (${lastErr.message})` : ''}.`,
-    localTxid,
-    lastErr,
-  );
+  if (parsed !== undefined && (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) ||
+      Object.keys(parsed).some(key => !verdictFields.has(key)))) {
+    throw unknownOutcomeError('The node returned an unrecognized submission record.', localTxid);
+  }
+  const ids = idFields.map(key => parsed?.[key]);
+  const positive = positiveFields.map(key => parsed?.[key]);
+  const uncertain = uncertainFields.some(key => parsed?.[key] !== undefined && parsed[key] !== false);
+  if (!res.ok || res.status !== 200) {
+    // A previous acceptance can itself cause a duplicate rejection. Such a
+    // reply, a proxy page or an inconsistent status cannot unlock the coins.
+    const reason = typeof parsed?.error === 'string' ? parsed.error
+      : parsed === undefined && (url === PUBLIC_REST_BROADCAST_URL || /^Rejected transaction:/i.test(bodyText)) ? bodyText : '';
+    const refused = res.status === 400 && !res.ok && !uncertain &&
+      ids.every(value => value == null) &&
+      positive.every(value => value === undefined || value === false) &&
+      (parsed?.status === undefined || ['failed', 'rejected'].includes(parsed.status)) &&
+      definiteRejection(reason,parsed);
+    if (refused) {
+      const words = reason.slice(0, 500);
+      if (isCollidedSpend(words)) {
+        const lost = finalError(COLLIDED_COPY);
+        lost.code = 'coin_moved';
+        lost.nodeText = words;
+        throw lost;
+      }
+      throw finalError(`The node rejected the transaction (HTTP ${res.status}): ${words}`);
+    }
+    throw unknownOutcomeError(`The endpoint returned HTTP ${res.status} without a reliable verdict.`, localTxid);
+  }
+  if (!parsed) throw unknownOutcomeError('The node answered but not with JSON.', localTxid);
+  const txid = parsed.transactionId ?? parsed.tx_id;
+  if (typeof txid !== 'string' || !TXID_RE.test(txid.toLowerCase())) {
+    throw unknownOutcomeError('The node returned no readable transaction id.', localTxid);
+  }
+  if (txid.toLowerCase() !== localTxid) {
+    throw unknownOutcomeError(
+      `The node returned transaction id ${txid.toLowerCase()}, which does not match the signed transaction.`,
+      localTxid,
+    );
+  }
+  if (positive.some(value => value !== undefined && value !== true) || parsed.error || parsed.reason || parsed.rejected || uncertain ||
+      (parsed.status !== undefined && !['accepted', 'success'].includes(parsed.status)) ||
+      ids.some(value => value !== undefined && (typeof value !== 'string' || value.toLowerCase() !== localTxid))) {
+    throw unknownOutcomeError('The node returned inconsistent submission details.', localTxid);
+  }
+  return localTxid;
 }

@@ -18,7 +18,7 @@
 import { createCovexProvider } from '../../../frontend/src/wallet/ext/providerShape.js';
 import {
   PAGE_MESSAGES,
-  PROTOCOL_VERSION,
+  validWorkerResponse,
   isReviewRequest,
   errorFromResponse,
   interruptedRequestError,
@@ -84,7 +84,7 @@ window.addEventListener('message', (ev) => {
   if (ev.data.channel === RELAY_TO_PAGE) {
     const res = ev.data.response;
     if (!res || !current(res.id)) return;
-    if (res.covex !== PROTOCOL_VERSION || typeof res.ok !== 'boolean') {
+    if (!validWorkerResponse(res, inflight.get(res.id).type)) {
       interrupt(res.id, 'Invalid Covex Wallet reply. Reconnect and review the request again.');
       return;
     }

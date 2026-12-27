@@ -26,7 +26,7 @@ describe('Run 2 Wallet fixes (23 Dec)', () => {
     const connect = readFileSync(path.join(WEB, 'connect.js'), 'utf8');
     const style = readFileSync(path.join(WEB, 'style.css'), 'utf8');
     expect(connect).toContain("document.body.classList.contains('approval-open')");
-    expect(connect).toContain('if (approvalOpen || (journalStatus.available && shownOperations.length === 0))');
+    expect(connect).toContain('if (approvalOpen || (!lockedNotice && journalStatus.available && shownOperations.length === 0))');
     expect(style).toContain('body.approval-open .transaction-recovery, body.approval-open #transaction-recovery { display: none !important; }');
   });
 });

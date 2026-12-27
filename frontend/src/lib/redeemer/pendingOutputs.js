@@ -16,15 +16,8 @@ export function createPendingOutputs({ chain = pendingChain, now = Date.now, loc
     for (const [k,v] of edges) if (now() >= v.until) edges.delete(k);
   }
 
-  function invalidate(id) {
-    chain.invalidate(id);
-    const bad = new Set([id]);
-    for (const [k, edge] of edges) {
-      if (bad.has(edge.parent) || bad.has(edge.id)) {
-        bad.add(edge.id);
-        edges.delete(k);
-      }
-    }
+  function invalidate(id,index) {
+    chain.invalidate(id,index);
   }
 
   function merge(scriptHex, confirmed) {
@@ -47,7 +40,10 @@ export function createPendingOutputs({ chain = pendingChain, now = Date.now, loc
       if (invalidatedCoin(c) ||
           (expectedScript && (expectedScript !== script || c.isCoinbase || c.covenantId || c.covenant_id)) ||
           (expectedValue && expectedValue !== String(c.amountSompi))) {
-        invalidate(txid);
+        // A spent output says nothing about a sibling. A displaced
+        // transaction makes every output and its descendants unavailable.
+        const removed = c.reorged || c.evicted || c.replaced || c.isAccepted === false || c.is_accepted === false;
+        invalidate(txid, removed ? undefined : c.index);
         throw stale();
       }
       if (pendingCoin(c)) continue;
@@ -75,6 +71,10 @@ export function createPendingOutputs({ chain = pendingChain, now = Date.now, loc
     prune();
     const edge = edges.get(key(txid,index));
     if (!edge || edge.previousScript !== scriptHex) return null;
+    if (chain.isInvalid(txid,index) || chain.isInvalid(edge.id,edge.index)) {
+      edges.delete(key(txid,index));
+      return null;
+    }
     return { txid:edge.id, index:edge.index, scriptHex:edge.scriptHex, state:JSON.parse(edge.state) };
   }
 

@@ -603,3 +603,30 @@ describe('audit W-05: covenant-marked inputs', () => {
     expect(previewSignPskt({ txJsonString: withRedeemInSpk(), options: ALL_INPUT_0 }).digests).toHaveLength(1);
   });
 });
+
+describe('OP2 wallet checks on visible scripts and committed deployments',()=>{
+  const unsupported = ['db','dc','dd','e0','e1','e2','e3','e4','e5','a6'];
+  it.each(unsupported)('preserves %s as data but rejects the instruction at review and signing', byte=>{
+    const recipient = '000020'+byte.repeat(32)+'ac';
+    const output = scriptPublicKey => safeJsonSpend({outputs:[{value:String(PLAN.output_amount_sompi),scriptPublicKey}]});
+    expect(()=>previewSignPskt({txJsonString:output(recipient),options:ALL_INPUT_0})).not.toThrow();
+    const txJsonString = output('000051'+byte);
+    expect(parseSafeJsonTx(txJsonString).outputs[0].scriptHex).toBe('51'+byte);
+    const args = {txJsonString,options:ALL_INPUT_0};
+    expect(()=>previewSignPskt(args)).toThrow(/unsupported kaspa opcode/i);
+    expect(()=>signPsktWithKey({...args,privateKey:hexToBytes(DEPLOYER_PRIV)})).toThrow(/unsupported kaspa opcode/i);
+  });
+  it('checks the actual redeem carried by the deploy payload and exact output hash', async()=>{
+    const { expectedP2shScriptHex }=await import('../../../lib/redeemer/covenantRedeemer.js');
+    function preview(redeem, changeLock=false) {
+      const lock=expectedP2shScriptHex(hexToBytes(redeem));
+      const outputs=[{value:String(PLAN.output_amount_sompi),scriptPublicKey:'0000'+(changeLock?'aa20'+'cc'.repeat(32)+'87':lock)}];
+      const txJsonString=safeJsonSpend({payload:lock.slice(0,-2)+redeem,outputs});
+      return previewSignPskt({txJsonString,options:ALL_INPUT_0});
+    }
+    for (const byte of unsupported) expect(()=>preview('51'+byte)).toThrow(/unsupported kaspa opcode/i);
+    expect(()=>preview('4c02dba6')).not.toThrow();
+    expect(()=>preview('4c02dba6',true)).toThrow(/commitment/i);
+    expect(()=>preview('4d00')).toThrow(/incomplete data push/i);
+  });
+});

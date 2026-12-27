@@ -55,6 +55,7 @@ export const POPUP_MESSAGES = Object.freeze({
   GET_BALANCE: 'covex.popup.getBalance',
   BUILD_SEND: 'covex.popup.buildSend',
   CONFIRM_SEND: 'covex.popup.confirmSend',
+  CHECK_SEND_OPERATION: 'covex.popup.checkSendOperation',
   DISMISS_SEND_OPERATION: 'covex.popup.dismissSendOperation',
   // A dapp-requested send is signed, durably journaled, broadcast, and settled entirely in
   // the worker. Splitting those steps across the popup lets popup closure strand a payment.
@@ -108,6 +109,27 @@ function safeErrorMetadata(error) {
 export function makeError(id, error) {
   const message = String(error?.message || error || 'request failed').slice(0, 1000);
   return { covex: PROTOCOL_VERSION, id, ok: false, error: message, ...safeErrorMetadata(error) };
+}
+
+// The page and the relay must agree about the same worker reply. An extra
+// result on a failure (or any unrecognized success metadata) is ambiguous.
+export function validWorkerResponse(response, type) {
+  if (!response || typeof response !== 'object' || response.covex !== PROTOCOL_VERSION ||
+      typeof response.id !== 'string' || !response.id || typeof response.ok !== 'boolean') return false;
+  const fields = response.ok
+    ? ['covex', 'id', 'ok', 'result']
+    : ['covex', 'id', 'ok', 'error', 'outcomeUnknown', 'signatureOutcomeUnknown', 'acceptedReceipt', 'txid'];
+  if (Object.keys(response).some(key => !fields.includes(key))) return false;
+  if (response.ok) {
+    return !isSendType(type) || (typeof response.result === 'string' && TXID_RE.test(response.result));
+  }
+  if (typeof response.error !== 'string' || response.error.length > 1000) return false;
+  for (const key of ['outcomeUnknown', 'signatureOutcomeUnknown', 'acceptedReceipt']) {
+    if (response[key] !== undefined && response[key] !== true) return false;
+  }
+  if (response.txid !== undefined && (typeof response.txid !== 'string' || !TXID_RE.test(response.txid))) return false;
+  if (response.signatureOutcomeUnknown && !response.outcomeUnknown) return false;
+  return !response.acceptedReceipt || (!!response.txid && !response.outcomeUnknown);
 }
 
 /** Rebuild the safe worker error shape in the page without trusting arbitrary relay fields. */

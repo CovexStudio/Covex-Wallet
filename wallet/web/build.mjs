@@ -6,7 +6,8 @@
 // the wasm, so it is replaced with a throw-on-use module rather than shipping 15MB of dead wasm.
 
 import { cpSync, mkdirSync, rmSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -20,6 +21,38 @@ if (epoch !== undefined && (!/^\d+$/.test(epoch) || Number(epoch) > 864000000000
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(HERE, 'dist');
+const args = process.argv.slice(2);
+const preview = args.length === 1 && args[0] === '--preview';
+if (args.length && !preview) throw new Error('Usage: node wallet/web/build.mjs [--preview]');
+const root = path.resolve(HERE, '../..');
+const canonical = path.join(root, 'frontend/scripts/generate-release.mjs');
+const site = existsSync(canonical) ? root : path.resolve(root, '../Covex');
+const frontend = path.join(site,'frontend');
+const identityScript = path.join(frontend, 'scripts/generate-release.mjs');
+const protocolSource = readFileSync(path.join(root,'frontend/src/wallet/hosted/protocol.js'), 'utf8');
+const protocolMatch = protocolSource.match(/export const HOSTED_VERSION\s*=\s*(\d+)\s*;/);
+if (!protocolMatch) throw new Error('Could not read HOSTED_VERSION from the shared protocol.');
+const protocolVersion = Number(protocolMatch[1]);
+
+// Standalone source snapshots can make local previews. A release must have
+// both clean checkouts and the exact same provenance gate as the site.
+let getIdentity;
+if (preview && !existsSync(canonical)) {
+  getIdentity = () => ({commit:null,wallet_commit:null,release:false,dirty:true});
+} else {
+  if (root !== site && path.resolve(site,'../Covex-Wallet') !== root) {
+    throw new Error('COVEX_WALLET_COMMIT_SHA requires the paired Covex-Wallet checkout.');
+  }
+  if (!existsSync(identityScript)) throw new Error('COVEX_COMMIT_SHA requires the paired Covex checkout.');
+  const { releaseIdentity } = await import(pathToFileURL(identityScript));
+  getIdentity = () => releaseIdentity(frontend, {preview});
+}
+const identity = {...getIdentity(), protocol_version: protocolVersion};
+if (!preview) {
+  execFileSync(process.execPath,['scripts/check-wallet-parity.mjs','--candidate'],{cwd:frontend,stdio:'inherit'});
+}
+const {commit, wallet_commit:walletCommit} = identity;
+const builtAt = (epoch === undefined ? new Date() : new Date(Number(epoch) * 1000)).toISOString();
 const require = createRequire(path.join(HERE, '../../frontend/package.json'));
 const { rolldown } = await import(new URL('file:///' + require.resolve('rolldown').replace(/\\/g, '/')).href);
 
@@ -41,6 +74,7 @@ mkdirSync(path.join(DIST, 'icons'), { recursive: true });
 const b = await rolldown({
   input: path.join(HERE, 'app.js'),
   platform: 'browser',
+  transform: {define: {'globalThis.__COVEX_WALLET_IDENTITY__': JSON.stringify(identity)}},
   plugins: [wasmStub],
 });
 await b.write({ format: 'es', file: path.join(DIST, 'app.js'), minify: false, inlineDynamicImports: true });
@@ -57,32 +91,11 @@ for (const f of ['index.html', 'style.css', 'manifest.webmanifest', 'sw.js']) {
 // exactly when the shell changes and not on every rebuild of identical bytes: a deploy that
 // alters nothing does not force every client to refetch.
 const shellFiles = ['index.html', 'style.css', 'app.js', 'manifest.webmanifest'];
-const shellHash = createHash('sha256');
-for (const f of shellFiles) shellHash.update(readFileSync(path.join(DIST, f)));
-const stamp = shellHash.digest('hex').slice(0, 12);
-const commit = String(process.env.COVEX_COMMIT_SHA || 'dev').trim().toLowerCase();
-if (commit !== 'dev' && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(commit)) {
-  console.error('REFUSING TO BUILD: COVEX_COMMIT_SHA must be a full lowercase object id.');
-  process.exit(1);
-}
-const walletCommit = String(process.env.COVEX_WALLET_COMMIT_SHA || '').trim().toLowerCase();
-if (walletCommit && !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(walletCommit)) {
-  console.error('REFUSING TO BUILD: COVEX_WALLET_COMMIT_SHA must be a full lowercase object id.');
-  process.exit(1);
-}
-const protocolSource = readFileSync(path.join(HERE, '../../frontend/src/wallet/hosted/protocol.js'), 'utf8');
-const protocolMatch = protocolSource.match(/export const HOSTED_VERSION\s*=\s*(\d+)\s*;/);
-if (!protocolMatch) {
-  console.error('REFUSING TO BUILD: could not read HOSTED_VERSION from the shared protocol.');
-  process.exit(1);
-}
-const protocolVersion = Number(protocolMatch[1]);
-writeFileSync(path.join(DIST, 'build-info.json'), `${JSON.stringify({
-  commit,
-  protocol_version: protocolVersion,
-  shell_hash: stamp,
-  ...(walletCommit ? { wallet_commit: walletCommit } : {}),
-})}\n`);
+const sha = file => createHash('sha256').update(readFileSync(path.join(DIST, file))).digest('hex');
+const digest = files => createHash('sha256').update(files.map(file => `${sha(file)}  ${file}\n`).join('')).digest('hex');
+// Include worker source in the generation key. A change to caching rules alone
+// must invalidate cached generations and any live signing context.
+const stamp = digest([...shellFiles, 'sw.js']).slice(0,12);
 const swPath = path.join(DIST, 'sw.js');
 const swSrc = readFileSync(swPath, 'utf8');
 if (!swSrc.includes('__COVEX_WALLET_BUILD__')) {
@@ -108,6 +121,7 @@ writeFileSync(INDEX, readFileSync(INDEX, 'utf8')
 // unversioned register("sw.js") because this targeted the single-quoted form only.)
 const APP = path.join(DIST, 'app.js');
 writeFileSync(APP, readFileSync(APP, 'utf8')
+  .replaceAll('__COVEX_WALLET_SHELL__', stamp)
   .replace(/register\((["'])sw\.js\1\)/, `register("sw.js?v=${stamp}")`));
 // The service worker prewarms its shell cache; those fetches must name the same versioned URLs
 // or the prewarm would happily cache a stale edge copy next to the fresh page.
@@ -155,5 +169,15 @@ if (bad.length > 0) {
 }
 
 if (!existsSync(path.join(DIST, 'index.html'))) { console.error('build: dist/index.html missing'); process.exit(1); }
-writeFileSync(path.join(DIST, 'BUILD.txt'), `Covex Wallet web app\n${(epoch === undefined ? new Date() : new Date(Number(epoch) * 1000)).toISOString()}\nCommit: ${commit}\nProtocol: ${protocolVersion}\nStatic wallet app. Network requests can use the configured relay and public Kaspa API.\n`);
+if (src.includes('__COVEX_WALLET_IDENTITY__') || src.includes('__COVEX_WALLET_SHELL__') ||
+    !src.includes('sw.js?v=' + stamp) || !src.includes(stamp)) {
+  throw new Error('Wallet bundle is missing the compiled release identity.');
+}
+if (JSON.stringify({...getIdentity(),protocol_version:protocolVersion}) !== JSON.stringify(identity)) {
+  throw new Error('Checkout changed during the wallet build. Start a fresh build.');
+}
+writeFileSync(path.join(DIST, 'build-info.json'), `${JSON.stringify({
+  ...identity, builtAt, shell_hash:stamp, shell_sha256:digest(shellFiles), worker_sha256:sha('sw.js'),
+})}\n`);
+writeFileSync(path.join(DIST, 'BUILD.txt'), `Covex Wallet web app\n${builtAt}\nRelease: ${identity.release}\nCommit: ${commit}\nWallet commit: ${walletCommit}\nProtocol: ${protocolVersion}\nStatic wallet app. Network requests can use the configured relay and public Kaspa API.\n`);
 console.log('web wallet built into wallet/web/dist');

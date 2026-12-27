@@ -23,6 +23,7 @@
 // The example addresses are described, not quoted: the wallet build refuses a bundle with an
 // unexpected URL string literal and cannot tell a quoted URL in a comment from one in code.
 
+import { readSpendJson } from '../../lib/spendJson.js';
 import { isAllowedSiteOrigin, normalizeOrigin } from './protocol.js';
 
 export const REQUEST_PARAM = 'covexReq';
@@ -160,7 +161,8 @@ export function readUrlRequest(hash) {
 
 /** What the wallet posts to its opener when a URL request is answered. */
 export function makeUrlResponse({ nonce, id, ok, result, error }) {
-  const msg = { kind: URL_RESPONSE_KIND, v: 1, nonce, id: String(id || ''), ok: !!ok };
+  if (typeof ok !== 'boolean') throw new Error('Invalid wallet response status.');
+  const msg = { kind: URL_RESPONSE_KIND, v: 1, nonce, id: String(id || ''), ok };
   if (ok) msg.result = result;
   else {
     msg.error = String(error && error.message ? error.message : error || 'request failed').slice(0, 1000);
@@ -170,7 +172,13 @@ export function makeUrlResponse({ nonce, id, ok, result, error }) {
 }
 
 export function isUrlResponse(msg, nonce) {
-  return !!msg && typeof msg === 'object' && msg.kind === URL_RESPONSE_KIND && msg.v === 1 && isNonce(msg.nonce) && (!nonce || msg.nonce === nonce) && typeof msg.ok === 'boolean';
+  if (!msg || typeof msg !== 'object' || msg.kind !== URL_RESPONSE_KIND || msg.v !== 1 ||
+      !isNonce(msg.nonce) || (nonce && msg.nonce !== nonce) || typeof msg.ok !== 'boolean' ||
+      typeof msg.id !== 'string' || !/^[A-Za-z0-9_-]{1,80}$/.test(msg.id)) return false;
+  const fields = ['kind', 'v', 'nonce', 'id', 'ok', ...(msg.ok ? ['result'] : ['error', 'cancelled'])];
+  if (Object.keys(msg).some(key => !fields.includes(key))) return false;
+  return msg.ok ? msg.result != null : typeof msg.error === 'string' && msg.error.length <= 1000 &&
+    (msg.cancelled === undefined || typeof msg.cancelled === 'boolean');
 }
 
 /** The return address that carries a URL request's answer back in the fragment. */
@@ -185,6 +193,6 @@ export function parseUrlReturnHash(hash) {
   const m = /^#covexr=([A-Za-z0-9_-]+)$/.exec(hash);
   if (!m) return null;
   let obj;
-  try { obj = JSON.parse(b64urlToUtf8(m[1])); } catch { return null; }
+  try { obj = readSpendJson(b64urlToUtf8(m[1]), MAX_HASH_CHARS); } catch { return null; }
   return isUrlResponse(obj) ? obj : null;
 }

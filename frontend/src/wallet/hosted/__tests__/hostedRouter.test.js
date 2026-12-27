@@ -924,3 +924,67 @@ describe('resuming a hosted review', () => {
     expect(sign).not.toHaveBeenCalled();
   });
 });
+
+describe('immutable and single-use wallet review', () => {
+  it('freezes the transaction and requested slots at admission, including before async identity checks', async () => {
+    const { router, keyring } = setup({approvalTimeoutMs:5000});
+    keyring.connected.add(SITE);
+    const payload = {txJsonString:'{"amount":"100"}',options:{signInputs:[{index:0,sighashType:1}]}};
+    const original = structuredClone(payload);
+    const { item, promise } = await park(router, () => {
+      const review = router.handleRequest(PAGE_MESSAGES.SIGN_PSKT,payload,SITE);
+      payload.txJsonString = '{"amount":"101"}';
+      payload.options.signInputs[0].index = 2;
+      return review;
+    });
+    expect(item.payload).toEqual(original);
+    expect(() => { item.payload.options.signInputs[0].index = 1; }).toThrow();
+    expect(router.pendingList()[0].payload).toEqual(original);
+    router.cancelAll();
+    await expect(promise).rejects.toThrow();
+  });
+
+  it('consumes even a legacy approval exactly once under competing clicks', async () => {
+    const {router,keyring} = setup({approvalTimeoutMs:5000});
+    keyring.connected.add(SITE);
+    const {item,promise} = await park(router, () => router.handleRequest(PAGE_MESSAGES.SIGN_MESSAGE,
+      {message:'Confirm account'}, SITE));
+    const action = vi.fn(() => 'approved');
+    const attempts = await Promise.allSettled([router.runApprovalCurrent(item.id,action),router.runApprovalCurrent(item.id,action)]);
+    expect(attempts.map(r => r.status)).toEqual(['fulfilled','rejected']);
+    expect(action).toHaveBeenCalledOnce();
+    await router.settleApproval(item.id,true,'approved');
+    await expect(promise).resolves.toBe('approved');
+  });
+
+  it('expires signing permission while a send is waiting for storage without racing a dispatched result', async () => {
+    let now = 100;
+    const {router,keyring} = setup({now:()=>now,approvalTimeoutMs:1000});
+    keyring.connected.add(SITE);
+    const {item,promise} = await park(router, () => router.handleRequest(PAGE_MESSAGES.SEND_KASPA,
+      {toAddress:RECIPIENT,sompi:'100'}, SITE));
+    router.beginSendApproval(item.id);
+    now += 1001;
+    const sign = vi.fn();
+    await expect(router.runApprovalCurrent(item.id,sign)).rejects.toThrow(/expired/i);
+    expect(sign).not.toHaveBeenCalled();
+    router.rejectApproval(item.id,new Error('review expired'));
+    await expect(promise).rejects.toThrow(/expired/i);
+  });
+
+  it('checks release freshness before signing and the controller after the asynchronous vault check', async () => {
+    const check = vi.fn(() => { throw new Error('Wallet update required'); });
+    const verifyBuild = vi.fn(async () => check);
+    const {router,keyring} = setup({approvalTimeoutMs:5000,verifyBuild});
+    keyring.connected.add(SITE);
+    const {item,promise} = await park(router, () => router.handleRequest(PAGE_MESSAGES.SIGN_MESSAGE,
+      {message:'Confirm account'}, SITE));
+    const sign = vi.fn();
+    await expect(router.runApprovalCurrent(item.id,sign)).rejects.toThrow(/update required/);
+    expect(verifyBuild).toHaveBeenCalledOnce();
+    expect(check).toHaveBeenCalledOnce();
+    expect(sign).not.toHaveBeenCalled();
+    router.cancelAll();
+    await expect(promise).rejects.toThrow();
+  });
+});

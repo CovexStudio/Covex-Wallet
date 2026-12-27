@@ -35,7 +35,7 @@ async function fixture() {
 }
 const input = () => ({
   redeemHex: REDEEM_HEX, kind: 'hashlock', preimageHex: toHex(PREIMAGE),
-  utxos: UTXOS, toAddress: DEST, feeSompi: '10000',
+  utxos: UTXOS, toAddress: DEST, feeSompi: '300000',
 });
 
 describe('native covenant redeem', () => {
@@ -56,8 +56,8 @@ describe('native covenant redeem', () => {
     const kr = await fixture();
     const { preview } = kr.covenantPreview(input());
     expect(preview).toMatchObject({ kind: 'hashlock', to: DEST, network: 'mainnet', utxoCount: 1 });
-    expect(preview.amountSompi).toBe('4990000'); // 5,000,000 - 10,000 fee
-    expect(preview.feeSompi).toBe('10000');
+    expect(preview.amountSompi).toBe('4700000'); // 5,000,000 - 300,000 fee
+    expect(preview.feeSompi).toBe('300000');
   });
 
   it('prices every covenant input when the caller leaves fee selection to the wallet', async () => {
@@ -77,7 +77,9 @@ describe('native covenant redeem', () => {
     const { restTransaction } = kr.covenantRedeem(input());
     const tx = restTransaction.transaction;
     expect(tx.outputs).toHaveLength(1);
-    expect(tx.outputs[0].amount).toBe('4990000');
+    expect(() => { tx.inputs[0].signatureScript += '00'; }).toThrow();
+    expect(() => { tx.outputs[0].amount = '0'; }).toThrow();
+    expect(tx.outputs[0].amount).toBe('4700000');
     // The sig script is push65(sig) + pushData(preimage) + push(redeem); it ends with redeem.
     expect(tx.inputs[0].signatureScript.endsWith(REDEEM_HEX)).toBe(true);
     expect(tx.payload).toMatch(/^636f7665782d77616c6c65742d636f76656e616e742d7370656e64/);
@@ -95,5 +97,52 @@ describe('native covenant redeem', () => {
     kr.lock();
     expect(() => kr.covenantPreview(input())).toThrow(/locked/);
     expect(() => kr.covenantRedeem(input())).toThrow(/locked/);
+  });
+});
+
+describe('claim quote integrity', () => {
+  it('binds exact outpoints, amount allocation, selected branch, and preimage without exposing it', async () => {
+    const kr = await fixture();
+    const reviewed = kr.covenantPreview(input()).preview;
+    expect(reviewed.binding).toMatch(/^[a-f0-9]{64}$/);
+    expect(JSON.stringify(reviewed)).not.toContain(toHex(PREIMAGE));
+    for (const change of [
+      { utxos: [{...UTXOS[0], index:1}] },
+      { utxos: [{...UTXOS[0], txid:'11'.repeat(32)}] },
+      { branch:'refund' }, { preimageHex:'04' }, { feeSompi:'300001' },
+    ]) expect(kr.covenantPreview({...input(),...change}).preview.binding).not.toBe(reviewed.binding);
+  });
+  it.each([{index:null},{index:4294967296},{amountSompi:Number.MAX_SAFE_INTEGER+1},{scriptHex:'00'},{reorged:true},{covenantId:'12'.repeat(32)}])(
+    'rejects malformed or ineligible claim inputs %o before review and signature', async change => {
+      const kr = await fixture();
+      const p = {...input(),utxos:[{...UTXOS[0],...change}]};
+      expect(() => kr.covenantPreview(p)).toThrow();
+      expect(() => kr.covenantRedeem(p)).toThrow();
+    },
+  );
+});
+
+it.each(['a6','db','dc','dd','e0','e1','e2','e3','e4','e5'])('preserves address inspection and denies unsupported redeem instruction %s', async byte => {
+  const kr=await fixture();
+  expect(kr.covenantAddressFor(byte)).toMatch(/^kaspa:/);
+  expect(()=>kr.covenantPreview({...input(),redeemHex:byte})).toThrow(/unsupported kaspa opcode/i);
+  expect(()=>kr.covenantRedeem({...input(),redeemHex:byte})).toThrow(/unsupported kaspa opcode/i);
+  expect(()=>kr.covenantPreview({...input(),redeemHex:'01'+byte})).not.toThrow();
+});
+
+describe('B5 final claim pricing', () => {
+  it.each(['10000','4999999'])('blocks inadequate fees or dust remaining after a %s sompi fee', async feeSompi => {
+    const kr = await fixture();
+    const args = {...input(),feeSompi};
+    expect(() => kr.covenantPreview(args)).toThrow(/fee|storage/i);
+    expect(() => kr.covenantRedeem(args)).toThrow(/fee|storage/i);
+  });
+  it('reports the local safety margin separately from the network fee floor', async () => {
+    const kr = await fixture();
+    const args = {...input(),feeSompi:undefined};
+    const {preview} = kr.covenantPreview(args);
+    expect(preview.feeQuote.paidFeeSompi).toBe(preview.feeSompi);
+    expect(BigInt(preview.feeQuote.relayFloorSompi)).toBeLessThan(BigInt(preview.feeSompi));
+    expect(kr.covenantRedeem(args).restTransaction.transaction.outputs[0].amount).toBe(preview.amountSompi);
   });
 });

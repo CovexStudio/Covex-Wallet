@@ -1059,3 +1059,62 @@ describe('openNow', () => {
     expect(openWindow.mock.calls.every((c) => c[0] !== '')).toBe(true);
   });
 });
+
+describe('A1b · hosted review is bound to the current site and wallet pair',()=>{
+  const build={commit:'a'.repeat(40),wallet_commit:'b'.repeat(40),protocol_version:1,release:true,dirty:false};
+  const ready={...build,shell_hash:'c'.repeat(12)};
+  async function linked(wallet,server,fn,urlRequests) {
+    const host=makeHost();
+    host.location={href:'https://covex.studio/build',origin:'https://covex.studio'};
+    host.fetch=vi.fn(async()=>Response.json(server));
+    const win=makeWalletWindow(host);
+    const post=win.postMessage;
+    win.postMessage=msg=>{
+      if(msg.kind===HOSTED_KINDS.HELLO) host.deliver({...makeReady(),build:wallet},{source:win});
+      else post(msg);
+    };
+    vi.stubGlobal('__COVEX_SITE_BUILD__',build);
+    const conn=createHostedWalletConnection({walletOrigin:WALLET_ORIGIN,walletUrl:WALLET_ORIGIN+'/',
+      hostWindow:host, openWindow:()=>win, urlRequests, requestTimeoutMs:500,handshakeTimeoutMs:500});
+    try {
+      const first=conn.provider.requestAccounts();
+      await vi.waitFor(()=>expect(win.requests).toHaveLength(1));
+      reply(host,win,0,['kaspa:qtest']);
+      await first;
+      await fn(conn.provider,win,host);
+    } finally {conn.close(); vi.unstubAllGlobals();}
+  }
+  it.each([
+    ['missing worker identity',undefined,build],
+    ['old wallet',{...ready,wallet_commit:'d'.repeat(40)},build],
+    ['old site',ready,{...build,commit:'d'.repeat(40)}],
+    ['missing shell',{...ready,shell_hash:undefined},build],
+    ['wrong protocol',{...ready,protocol_version:2},build],
+    ['preview wallet',{...ready,release:false},build],
+    ['dirty site',ready,{...build,dirty:true}],
+  ])('stops the review before a sensitive post for %s',async(_,wallet,server)=>{
+    await linked(wallet,server,async(provider,win)=>{
+      await expect(provider.signMessage('synthetic')).rejects.toThrow(/refresh/i);
+      await expect(provider.sendKaspa('kaspa:qrecipient','1000')).rejects.toThrow(/refresh/i);
+      expect(win.requests).toHaveLength(1);
+    });
+  });
+  it('requires the handshake even if a URL handoff was requested',async()=>{
+    await linked(undefined,build,async(provider,win)=>{
+      await expect(provider.signMessage('synthetic')).rejects.toThrow(/refresh/i);
+      expect(win.requests).toHaveLength(1);
+    },'always');
+  });
+  it('reads current metadata without cookies before each matching review',async()=>{
+    await linked(ready,build,async(provider,win,host)=>{
+      for(let i=1;i<=2;i++){
+        const pending=provider.signMessage('synthetic');
+        await vi.waitFor(()=>expect(win.requests).toHaveLength(i+1));
+        reply(host,win,i,'synthetic response');
+        await pending;
+        expect(host.fetch).toHaveBeenCalledTimes(i);
+        expect(host.fetch).toHaveBeenCalledWith('/build-info.json',expect.objectContaining({cache:'no-store',credentials:'omit',redirect:'error'}));
+      }
+    });
+  });
+});

@@ -213,11 +213,11 @@ export function createEdgeReadPacer({
   }
 
   // WebKit can cancel the old document's requests before pagehide. End the
-  // public listing read (including queued retries) while its signal is live.
+  // public listing or account read (including queued retries) while its signal is live.
   // Leave signing, submission and all other transports under caller control.
   async function rawPacedFetch(url, init, opts, share) {
     if (typeof window === 'undefined' || !window.addEventListener || String(init.method || 'GET').toUpperCase() !== 'GET' ||
-        !/\/(?:explore\/events|events\/templates|status|covenants)$/.test(String(url).split(/[?#]/, 1)[0])) {
+        !/\/(?:explore\/events|events\/templates|events|platform\/pending(?:\/[a-f0-9]{64})?|status|covenants)$/.test(String(url).split(/[?#]/, 1)[0])) {
       return readWithRetries(url, init, opts, share);
     }
     const controller = new AbortController();

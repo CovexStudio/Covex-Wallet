@@ -1028,7 +1028,8 @@ main[data-active-wallet-view]:not([data-active-wallet-view="portfolio"]) .wallet
 
 /* ── receipts ───────────────────────────────────────────────────────────── */
 .transaction-recovery {
-  margin: 12px 0;
+  margin: 12px auto;
+  max-width: 640px;
   padding: 14px;
   background: var(--surface-2);
   border-radius: var(--radius);
@@ -1051,6 +1052,20 @@ main[data-active-wallet-view]:not([data-active-wallet-view="portfolio"]) .wallet
   font: 11px/1.45 var(--font-mono);
   overflow-wrap: anywhere;
 }
+.transaction-record code { font-size: 13px; user-select: all; color: var(--review-muted); }
+.transaction-record.state-unknown, #send-preview .tx-status[data-level="unknown"] {
+  border-inline-start: 3px solid #e8b155;
+  border-radius: var(--radius-sm);
+  padding: 12px 14px;
+  color: #ffdfa8;
+  background: #261e14;
+}
+.transaction-record.state-unknown code { color: #f3eadc; }
+#send-preview .tx-status a {
+  display: inline-flex; align-items: center; min-height: 44px;
+  text-decoration: underline; text-underline-offset: .2em;
+}
+.transaction-record a { width: fit-content; min-height: 44px; display: inline-flex; align-items: center; }
 .transaction-record a,
 .dapp-request .req-detail > a { color: var(--kaspa-green); font-size: 13px; }
 .dapp-request .receipt-choice { width: 100%; margin-top: 8px; font-size: 13px; }
@@ -3868,6 +3883,12 @@ html[data-wallet-style="gilded"], html[data-wallet-style="gilded"] body { backgr
 html[data-wallet-style="orchid"], html[data-wallet-style="orchid"] body { background-image: url("icons/wallet-bg-orchid.png") !important; background-color: #06040b !important; }
 html[data-wallet-style="evergreen"], html[data-wallet-style="evergreen"] body { background-image: url("icons/wallet-bg-v2-forest.png") !important; background-color: #030706 !important; }
 html[data-wallet-style="onyx"], html[data-wallet-style="onyx"] body { background-image: url("icons/wallet-bg-onyx.png") !important; background-color: #050506 !important; }
+/* Keep the selected artwork while dimming it behind text and controls.
+   The same tint spans each viewport without a separate image or gradient. */
+html[data-wallet-custom="true"], html[data-wallet-custom="true"] body {
+  background-color: #15202a !important;
+  background-blend-mode: soft-light;
+}
 html[data-wallet-style]:not([data-wallet-style="kaspa"]) {
   --accent: var(--wallet-accent);
   --kaspa-green: var(--wallet-accent);
@@ -3879,6 +3900,7 @@ html[data-wallet-style]:not([data-wallet-style="kaspa"]) {
 @media (max-width: 339px) { .style-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (min-width: 900px) { .style-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; } }
 main .style-card {
+  position: relative; scroll-margin-block: 104px;
   display: flex !important; flex-direction: column; align-items: stretch; gap: 0; width: 100%; min-width: 0;
   padding: 0 !important; margin: 0; text-align: left; cursor: pointer; overflow: hidden;
   border-radius: 18px !important; border: 1px solid rgba(255, 255, 255, 0.10) !important;
@@ -3915,9 +3937,11 @@ main .style-card > .style-vibe { display: block; padding: 0 11px 12px; }
   border: 1px solid color-mix(in srgb, var(--sc-accent) 32%, transparent);
 }
 .style-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
-.style-name { font-size: 14.5px; font-weight: 650; line-height: 1.25; color: #f4f7f6; overflow-wrap: normal; word-break: normal; hyphens: manual; }
+.style-name { font-size: 14.5px; font-weight: 650; line-height: 1.25; color: #f4f7f6; overflow-wrap: anywhere; word-break: normal; hyphens: manual; }
 .style-vibe { font-size: 12px; line-height: 1.35; color: rgba(255, 255, 255, 0.62); overflow-wrap: normal; word-break: normal; }
 .style-check {
+  position: absolute; top: 16px; right: 16px;
+  box-shadow: 0 0 0 2px #0c1015;
   flex: none; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%;
   color: var(--sc-ink); background: var(--sc-accent); opacity: 0;
 }
@@ -4083,7 +4107,7 @@ main .confirm-dialog .dialog-x { background: transparent; border: 0; }
 .dapp-request .req-detail .approval-amount p { margin: 0; line-height: 1.2; color: var(--review-ink); }
 .dapp-request .req-detail .approval-amount.tone-in p { color: var(--accent); }
 .dapp-request .req-detail .approval-technical { background: transparent; margin: 8px 0; }
-.dapp-request .approval-technical > summary { min-height: 44px; padding: 12px 0; font-size: 15px; }
+.dapp-request .approval-technical > summary { min-height: 44px; padding: 12px 4px 12px 0; font-size: 15px; }
 .dapp-request .req-detail .approval-totals { font-variant-numeric: tabular-nums; }
 .dapp-request .review-fact small { color: var(--review-muted); font-size: 13px; letter-spacing: normal; text-transform: none; }
 .dapp-request .review-what, .dapp-request .review-outputs > div { background: #10191f; border-color: var(--review-line); }

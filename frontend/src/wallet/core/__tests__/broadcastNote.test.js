@@ -43,7 +43,7 @@ describe('broadcast of a transaction with a note', () => {
   it('keeps the plain order and never sends a note to the public path', () => {
     expect(broadcastEndpoints({ apiBase: '/api' })).toEqual(['/api/broadcast', PUBLIC_REST_BROADCAST_URL]);
     expect(broadcastEndpoints({ apiBase: null })).toEqual([PUBLIC_REST_BROADCAST_URL]);
-    expect(broadcastEndpoints({ apiBase: '/api', payload: true })).toEqual([`/api${NOTE_RELAY_PATH}`, '/api/broadcast']);
+    expect(broadcastEndpoints({ apiBase: '/api', payload: true })).toEqual(['/api/broadcast']);
     expect(broadcastEndpoints({ apiBase: null, payload: true })).toEqual([]);
     expect(broadcastEndpoints({ endpoints: ['/x', PUBLIC_REST_BROADCAST_URL], payload: true })).toEqual(['/x']);
   });
@@ -52,11 +52,11 @@ describe('broadcast of a transaction with a note', () => {
     const t = tx('636f766578');
     const id = transactionIdFor(t);
     const fetchImpl = vi.fn(async (url) => (url === `/api${NOTE_RELAY_PATH}` ? ok(id) : status(500)));
-    await expect(broadcastTransaction(t, { apiBase: '/api', fetchImpl })).resolves.toBe(id);
+    await expect(broadcastTransaction(t, { apiBase: '/api', relayPath: NOTE_RELAY_PATH, fetchImpl })).resolves.toBe(id);
     expect(fetchImpl.mock.calls.map((c) => c[0])).toEqual([`/api${NOTE_RELAY_PATH}`]);
   });
 
-  it('falls to the site relay when the wallet host has no note relay', async () => {
+  it('preselects the site relay when running on the site', async () => {
     const t = tx('636f766578');
     const id = transactionIdFor(t);
     const fetchImpl = vi.fn(async (url) => (url === '/api/broadcast' ? ok(id) : status(404)));
@@ -64,25 +64,26 @@ describe('broadcast of a transaction with a note', () => {
     expect(fetchImpl.mock.calls.map((c) => c[0])).not.toContain(PUBLIC_REST_BROADCAST_URL);
   });
 
-  it('says nothing was submitted when no relay takes it', async () => {
+  it('distinguishes a missing reply from no relay configured at all', async () => {
     const fetchImpl = vi.fn(async () => status(404));
     await expect(broadcastTransaction(tx('636f766578'), { apiBase: '/api', fetchImpl }))
-      .rejects.toThrow(/Nothing was submitted/);
+      .rejects.toMatchObject({outcomeUnknown:true});
     await expect(broadcastTransaction(tx('636f766578'), { apiBase: null, fetchImpl }))
       .rejects.toThrow(/needs the Covex relay/);
     expect(fetchImpl.mock.calls.map((c) => c[0])).not.toContain(PUBLIC_REST_BROADCAST_URL);
   });
 
-  it('leaves a plain transaction on the public path when the site relay is missing', async () => {
+  it('can select the public path for a plain payment before submission', async () => {
     const t = tx();
     const id = transactionIdFor(t);
     const fetchImpl = vi.fn(async (url) => (url === PUBLIC_REST_BROADCAST_URL ? ok(id) : status(404)));
-    await expect(broadcastTransaction(t, { apiBase: '/api', fetchImpl })).resolves.toBe(id);
+    await expect(broadcastTransaction(t, { apiBase: null, fetchImpl })).resolves.toBe(id);
+    expect(fetchImpl.mock.calls.map(c=>c[0])).toEqual([PUBLIC_REST_BROADCAST_URL]);
   });
 
   // wallet.covex.studio has no /api/broadcast (its /api/ is the PRO service),
   // so the first request of a plain send was a 404. On the wallet host the note relay is asked
-  // first for every transaction, and a plain send still keeps the public path as its fallback.
+  // for every transaction without a preliminary failed request.
   it('asks the wallet host relay first, so a plain send never starts with a 404', async () => {
     expect(sameOriginRelayPath('wallet.covex.studio')).toBe(NOTE_RELAY_PATH);
     expect(sameOriginRelayPath('covex.studio')).toBe(null);

@@ -56,14 +56,23 @@ export function approvalMetadata(item) {
   };
 }
 
+// Only public data needed for an exact lookup and to prevent a duplicate payment.
+// No transaction body, signature, arbitrary error text, or signing parameters.
+export function sendReceipt({ id, approvalId, requestId, origin, intent, owner, txid, inputKey, state, createdAt, updatedAt, expiresAt }) {
+  return {
+    format: 3, id, approvalId, requestId, origin, owner: owner ?? null,
+    intent: { toAddress: intent.toAddress, sompi: intent.sompi },
+    txid, inputKey, state, createdAt, updatedAt, expiresAt,
+  };
+}
+
 export function approvalStoreEnvelope(items, sendOperations = []) {
   return {
     version: APPROVAL_STORE_VERSION,
     items: items.map(approvalMetadata),
-    // Signed transactions contain no private key. Keeping the exact signed body beside its
-    // locally computed id lets a restarted worker rebroadcast the same transaction instead of
-    // asking the user to sign a second spend from the same UTXOs.
-    sendOperations: sendOperations.map((operation) => structuredClone(operation)),
+    sendOperations: sendOperations.map(operation => ({
+      ...sendReceipt(operation), checksum: operation.checksum,
+    })),
   };
 }
 
@@ -85,4 +94,22 @@ export function createApprovalId(cryptoSource = globalThis.crypto) {
   const bytes = new Uint8Array(16);
   cryptoSource.getRandomValues(bytes);
   return `approval-${Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+// Capture wire data synchronously, before any asynchronous identity read.
+// Reviews accept plain records and arrays only. Freeze nested input selectors
+// as well as the outer payload so the same terms reach preview and signing.
+export function reviewSnapshot(payload) {
+  const snapshot = structuredClone(payload);
+  const stack = [snapshot];
+  while (stack.length) {
+    const value = stack.pop();
+    if (!value || typeof value !== 'object' || Object.isFrozen(value)) continue;
+    if (!Array.isArray(value) && Object.getPrototypeOf(value) !== Object.prototype) {
+      throw new Error('Unsupported wallet review data. Rebuild the request.');
+    }
+    Object.freeze(value);
+    for (const child of Object.values(value)) stack.push(child);
+  }
+  return snapshot;
 }

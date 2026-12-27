@@ -25,6 +25,7 @@
 // hashlock round-trip uses a marker payload too. So this module's spends are gradable by
 // the vendored TxScriptEngine with no wasm - see backend/src/wallet_covenant_fixture.rs.
 
+import { assertOpcodeOperation } from '../../lib/opcodePolicy.js';
 import { schnorr } from '@noble/curves/secp256k1';
 import { calcTxSighashHex, outputScriptForAddress } from '../../lib/redeemer/spendSighash.js';
 import { assertReviewAllowsSign, reviewBuiltTransaction } from './txReview.js';
@@ -78,6 +79,7 @@ export function p2shScriptHex(redeemBytes, blake2b256) {
 export function buildAndSignCovenantSpend(p) {
   const redeem = hexToBytes(p.redeemHex);
   if (redeem.length === 0) throw new Error('redeemHex is empty.');
+  assertOpcodeOperation(p.redeemHex, {network:'mainnet', operation:'spend'});
   if (!(p.privateKey instanceof Uint8Array) || p.privateKey.length !== 32) {
     throw new Error('privateKey must be 32 raw bytes.');
   }

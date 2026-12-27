@@ -37,17 +37,19 @@ describe('the shared extension approval deadline', () => {
     expect(JSON.stringify(stored)).not.toContain('payload');
   });
 
-  it('persists a signed send recovery record without any private key', () => {
+  it('persists a public receipt without spend authority or error text', () => {
     const operation = {
       id: 'send-1', approvalId: 'approval-1', requestId: 'page-1',
       origin: 'https://covex.studio', intent: { toAddress: 'kaspa:qexample', sompi: '42' },
-      txid: 'ab'.repeat(32), state: 'broadcasting',
+      txid: 'ab'.repeat(32), state: 'broadcasting', inputKey: 'cd'.repeat(32) + ':2', error: 'sensitive detail',
       restTransaction: { transaction: { inputs: [], outputs: [] } },
       createdAt: 100, updatedAt: 101, expiresAt: 100 + SEND_OPERATION_RETENTION_MS,
     };
     const stored = approvalStoreEnvelope([], [operation]);
-    expect(readSendOperations(stored)).toEqual([operation]);
-    expect(JSON.stringify(stored)).not.toMatch(/privateKey|mnemonic|seed/i);
+    expect(readSendOperations(stored)).toEqual([expect.objectContaining({
+      format: 3, txid: operation.txid, inputKey: operation.inputKey, state: 'broadcasting', intent: operation.intent,
+    })]);
+    expect(JSON.stringify(stored)).not.toMatch(/restTransaction|signatureScript|sensitive detail|privateKey|mnemonic|seed/i);
   });
 
   it('creates high-entropy ids instead of restart-prone counters', () => {

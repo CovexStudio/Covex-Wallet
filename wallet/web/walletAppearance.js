@@ -105,6 +105,7 @@ export function mountAppearance(doc) {
       b.className = 'style-card';
       b.setAttribute('role', 'radio');
       b.setAttribute('aria-checked', String(prefs.style === s.id));
+      b.tabIndex = prefs.style === s.id ? 0 : -1;
       b.dataset.style = s.id;
       b.style.setProperty('--sc-accent', s.accent);
       b.style.setProperty('--sc-ink', s.ink);
@@ -124,8 +125,29 @@ export function mountAppearance(doc) {
       b.onclick = () => {
         prefs = applyAppearance(doc, { style: s.id });
         save();
-        render();
-        host.querySelector('.style-card[data-style="' + s.id + '"]')?.focus({ preventScroll: true });
+        for (const card of grid.children) {
+          const selected = card === b;
+          card.tabIndex = selected ? 0 : -1;
+          card.setAttribute('aria-checked', String(selected));
+        }
+        b.focus({ preventScroll: true });
+      };
+      b.onkeydown = event => {
+        if (event.altKey || event.ctrlKey || event.metaKey) return;
+        const count = grid.children.length;
+        const index = WALLET_STYLES.indexOf(s);
+        let next;
+        switch (event.key) {
+          case 'ArrowDown': case 'ArrowRight': next = (index + 1) % count; break;
+          case 'ArrowUp': case 'ArrowLeft': next = (index + count - 1) % count; break;
+          case 'Home': next = 0; break;
+          case 'End': next = count - 1; break;
+          default: return;
+        }
+        event.preventDefault();
+        const card = grid.children[next];
+        card.click();
+        card.scrollIntoView({ block: 'nearest', inline: 'nearest' });
       };
       grid.append(b);
     }

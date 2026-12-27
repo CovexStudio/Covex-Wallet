@@ -9,19 +9,27 @@
 
 A browser wallet for Kaspa mainnet. Create or restore an account, receive KAS, send a payment and review covenant transactions. The [hosted wallet](wallet/web/) and [extension](wallet/extension/) share the signing code. Each stores its own encrypted vault on the device.
 
+<p align="center">
+  <a href="assets/guide/setup.jpg"><img src="assets/guide/setup.jpg" width="31%" alt="Blank hosted wallet setup screen"></a>
+  <a href="assets/guide/review.jpg"><img src="assets/guide/review.jpg" width="31%" alt="Isolated signing review showing origin, account, network and amounts"></a>
+  <a href="assets/guide/consent.jpg"><img src="assets/guide/consent.jpg" width="31%" alt="Explicit acknowledgment of a script output before signing"></a>
+</p>
+
+*Setup and two views of a hosted approval. The localhost origin, public account and amounts belong to an isolated test. No funds moved. Select any screen to enlarge it.*
+
 ## Read your account on Covex
 
-Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. On desktop, the button shows both ends of the address. On phones it shows the logo and balance. Open the menu to read or select the entire address. **Copy** copies every character, including the network prefix. Compare the complete address and network in the signing review. Use Close or Escape to return to the page. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
+Open the account button on [Covex](https://covex.studio) to check the selected address before connecting it to a transaction. The compact balance truncates extra digits. For example, 8.799 KAS appears as **8.79 KAS**. On desktop, the button shows both ends of the address. On phones it shows the logo and balance. Open the menu to select the entire address. Use Close or Escape to return to the page. An estimate remains labeled. An unavailable balance gives no evidence that the account is empty.
 
 **Refresh balance** requests a new reading. The hosted connection shows the address total. Pending payments and reserved inputs can reduce spendable funds. Check the wallet review before approving.
 
-**Copy address** copies the entire address. Select the shortened address to inspect it or copy it manually.
+**Copy address** includes every character and the network prefix. Compare the full address and network in the signing review.
 
 **Switch account** shows the steps before disconnecting. Choose the new account in the wallet, reconnect and check its address. Disconnecting from the site cannot reverse a submitted payment.
 
 ## Funding a covenant
 
-**Build → Compile → Test → Fund → Studio → Design → Publish**
+Try the [editable Studio example](https://github.com/CovexStudio/Covex/blob/development/astra-ultra/docs/showcase/README.md) before connecting. Creating or exporting a design requires no approval.
 
 Use [Build](https://covex.studio/build) to write or import the covenant and test its spending paths. In **Review & Fund**, compare the script, amount and change with the wallet review. Funding commits KAS to the selected output. A later refund is possible only if its conditions are met.
 
@@ -45,14 +53,6 @@ For shared approvals, follow [Co-sign](https://github.com/CovexStudio/Covex/blob
 1. Open [wallet.covex.studio](https://wallet.covex.studio) directly. Check the domain. Back up your recovery words offline before relying on the wallet. A passphrase unlocks the local vault. It cannot restore a lost vault by itself.
 2. Compare the requesting origin with the site you opened. A page can describe a transaction incorrectly. Rely on the wallet's independent review and decline any output you cannot explain.
 3. If an event uses a custom interface, [inspect its public files](https://github.com/CovexStudio/Covex/blob/main/docs/event-inspection.md) before signing. An interface change cannot by itself alter an existing lock.
-
-<p align="center">
-  <a href="assets/guide/setup.jpg"><img src="assets/guide/setup.jpg" width="31%" alt="Blank hosted wallet setup screen"></a>
-  <a href="assets/guide/review.jpg"><img src="assets/guide/review.jpg" width="31%" alt="Isolated signing review showing origin, account, network and amounts"></a>
-  <a href="assets/guide/consent.jpg"><img src="assets/guide/consent.jpg" width="31%" alt="Explicit acknowledgment of a script output before signing"></a>
-</p>
-
-*Setup and two views of a hosted approval. The localhost origin, public account and amounts belong to an isolated test. No funds moved. Select any screen to enlarge it.*
 
 **Keep your recovery words private.** A website asking to connect needs no phrase. If you hold a covenant, save its spending requirements and [verify the tools for your file](https://github.com/CovexStudio/covex-recovery#which-file-do-you-have). A spending kit cannot restore a wallet.
 
@@ -123,11 +123,11 @@ cd Covex/frontend
 npm ci
 node scripts/check-wallet-parity.mjs
 npm test -- --maxWorkers=4 src/wallet/
-npm run build:webwallet
+npm run build:webwallet -- --preview
 npm run build:extension
 ```
 
-The outputs are `Covex/wallet/web/dist/` and `Covex/wallet/extension/dist/`. If parity fails, compare the two revisions before interpreting a build as the matching wallet release.
+The local hosted preview is in `Covex/wallet/web/dist/`. The extension is in `Covex/wallet/extension/dist/`. A preview can still request real wallet operations. Use the isolated checks below to test approvals. If parity fails, compare the two revisions before interpreting a build as the matching wallet release.
 
 ### Compare the built wallets
 
@@ -139,7 +139,7 @@ node scripts/check-wallet-parity.mjs --build
 
 The check compares the hosted app, Chrome extension and Firefox Android extension byte for byte. It prints each JavaScript file’s SHA-256 and one digest per output directory. Each directory digest covers a sorted list of `sha256  relative/path` lines with LF endings. It does not cover ZIP headers or store signatures.
 
-The comparison uses `SOURCE_DATE_EPOCH=0` for the build timestamp and `COVEX_COMMIT_SHA=dev` unless supplied. For a release, use its Unix timestamp in seconds and the full commit ID recorded in the release metadata for both builds. Normal builds retain the current time when the epoch is unset. Compare hashes only for the same source, dependencies, environment and build metadata.
+The comparison uses `SOURCE_DATE_EPOCH=0` unless you supply a different Unix timestamp in seconds. It builds the hosted wallet with `--preview` from temporary copies without Git metadata. A matching digest verifies those builds only. For a release, the [identity check](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/generate-release.mjs) requires both clean checkouts and their exact revisions in `COVEX_COMMIT_SHA` and `COVEX_WALLET_COMMIT_SHA`.
 
 ## Source changes
 
@@ -152,7 +152,16 @@ The comparison uses `SOURCE_DATE_EPOCH=0` for the build timestamp and `COVEX_COM
 
 ## Release verification
 
-Read the [hosted build metadata](https://wallet.covex.studio/build-info.json). Compare its `commit` with the wallet source revision. Check `protocol_version` against the [site build metadata](https://covex.studio/build-info.json) and compare `shell_hash` with the asset URLs loaded by your browser. If the site release records `wallet_commit`, check it against the wallet revision. The site and wallet use separate release revisions.
+Compare the [hosted wallet metadata](https://wallet.covex.studio/build-info.json) and the [site metadata](https://covex.studio/build-info.json) against the release you trust. Both records should show `release: true`, `dirty: false` and the same protocol version.
+
+| Field | What to compare |
+| --- | --- |
+| `commit` | Full revision of the Covex site repository |
+| `wallet_commit` | Full revision of Covex-Wallet |
+| `protocol_version` | The site and wallet must agree |
+| `shell_hash` | On the hosted wallet, match the version in the loaded `app.js` and `style.css` URLs |
+
+If any value differs, stop before approving a request. A cached tab can still be running an earlier build.
 
 With Playwright browsers installed, run the [isolated approval check](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/check-wallet-review.mjs) from `Covex/frontend`.
 

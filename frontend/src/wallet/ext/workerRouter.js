@@ -30,8 +30,14 @@ import {
   createApprovalId,
   readApprovalStoreEnvelope,
   readSendOperations,
+  sendReceipt,
+  reviewSnapshot,
   SEND_OPERATION_RETENTION_MS,
 } from './approvalContract.js';
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
+import { assertRecentSpend } from '../core/index.js';
+import { matchesIndexedSpend, pendingChain } from '../core/pendingChain.js';
 import { broadcastTransaction, transactionIdFor } from '../core/broadcast.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
 import { messageOptions, messageBytes, isPlainMessage, assertMessageSignable } from '../core/signMessage.js';
@@ -45,6 +51,7 @@ export function createWorkerRouter({
   extensionUrl = `chrome-extension://${runtimeId}/`,
   openApprovalUi,
   fetchBalanceSompi,
+  lookupTransaction,
   approvalStore = null,
   now = () => Date.now(),
   newApprovalId = () => createApprovalId(),
@@ -82,12 +89,12 @@ export function createWorkerRouter({
   const admitting = new Map();
   const admissionKey = (origin, id) => JSON.stringify([origin, String(id)]);
   const sendOperations = new Map();
-  const sendTasks = new Map();
+  const sendReviews = new Map();
   const originAuthorizationTails = new Map();
   const revokingOrigins = new Map();
   const originAuthorizationEpochs = new Map();
   const knownKinds = new Set(Object.values(APPROVAL_KINDS));
-  const knownSendStates = new Set(['signed', 'broadcasting', 'accepted', 'unknown', 'rejected']);
+  const knownSendStates = new Set(['signed', 'broadcasting', 'accepted', 'unknown', 'rejected', 'interrupted']);
   const MAX_SEND_OPERATIONS = 32;
   const MAX_SIGNED_TRANSACTION_CHARS = 256_000;
   let approvalPersistenceError = null;
@@ -187,6 +194,68 @@ export function createWorkerRouter({
     return { toAddress, sompi: sompi.toString() };
   }
 
+  function ownerTag(account) {
+    return account ? bytesToHex(sha256(new TextEncoder().encode('mainnet:' + account.toLowerCase()))) : null;
+  }
+
+  function activeOwner() {
+    if (keyring.locked()) return null;
+    return ownerTag(keyring.receiveAddress().signingAddress);
+  }
+
+  function requireOwner(operation) {
+    const current = activeOwner();
+    if (!current || (operation.owner && operation.owner !== current)) {
+      throw new Error('Unlock the wallet that made this payment to review it.');
+    }
+  }
+
+  function signedByCurrentWallet(sign) {
+    const owner = activeOwner();
+    if (!owner) throw new Error('The wallet is locked. Unlock it before approving this request.');
+    return { ...sign(), owner };
+  }
+
+  // These one-use reviews are deliberately memory-only. Restarting a worker
+  // requires a fresh preview, even if the popup is still open.
+  function previewPayment(params, kind = 'send') {
+    const { preview } = kind === 'send' ? keyring.buildSend(params) : keyring.covenantPreview(params);
+    const reviewId = createApprovalId();
+    if (sendReviews.size >= 32) sendReviews.delete(sendReviews.keys().next().value);
+    const reviewedAt = now();
+    sendReviews.set(reviewId, {
+      createdAt: reviewedAt, kind, binding: preview.binding, approvalId: params.approvalId ?? null,
+      selected: kind === 'send' ? canonicalInputKey(preview.inputs) : requestedInputKey(params),
+    });
+    return { preview, reviewId, reviewedAt };
+  }
+
+  function consumeReview(params, kind, approvalId = null) {
+    const review = sendReviews.get(params.reviewId);
+    sendReviews.delete(params.reviewId);
+    const current = now();
+    const age = review ? current - review.createdAt : Infinity;
+    if (!review || !Number.isFinite(age) || age < 0 || age >= APPROVAL_TIMEOUT_MS ||
+        review.kind !== kind || review.approvalId !== approvalId || params.observedAt < review.createdAt) {
+      throw new Error('Payment review expired or changed. Review it again before signing.');
+    }
+    const { preview } = kind === 'send' ? keyring.buildSend(params) : keyring.covenantPreview(params);
+    assertRecentSpend(params.observedAt, current);
+    if (!review.binding || preview.binding !== review.binding) {
+      throw new Error('The amount, fee, recipient or inputs changed. Review the new payment before signing.');
+    }
+    return preview;
+  }
+
+  function confirmPayment(params, approvalId = null) {
+    const preview = consumeReview(params, 'send', approvalId);
+    // A wallet can have more coins than this payment selected. Guard exactly
+    // the reviewed subset, independently of the order of the available pool.
+    const selected = canonicalInputKey(preview.inputs);
+    refuseInputConflict(blockingInputOperation(selected));
+    return { ...signedByCurrentWallet(() => keyring.confirmSend(params)), selected };
+  }
+
   function sendIntentKey(origin, intent) {
     return `${origin}\n${intent.toAddress}\n${intent.sompi}`;
   }
@@ -228,6 +297,11 @@ export function createWorkerRouter({
     return String(right).split('|').some((outpoint) => leftSet.has(outpoint));
   }
 
+  // Detect accidental corruption of a receipt before trusting any state or expiry.
+  function receiptChecksum(operation) {
+    return bytesToHex(sha256(new TextEncoder().encode(JSON.stringify(sendReceipt(operation)))));
+  }
+
   function validRestoredSendOperation(raw) {
     if (!raw || typeof raw !== 'object' || !knownSendStates.has(raw.state)) return null;
     const id = typeof raw.id === 'string' && raw.id.length <= 200 ? raw.id : null;
@@ -238,29 +312,36 @@ export function createWorkerRouter({
     const createdAt = Number(raw.createdAt);
     const updatedAt = Number(raw.updatedAt);
     const expiresAt = Number(raw.expiresAt);
-    if (!id || !approvalId || !requestId || !origin || !raw.restTransaction) return null;
-    try {
-      if (JSON.stringify(raw.restTransaction).length > MAX_SIGNED_TRANSACTION_CHARS) return null;
-    } catch { return null; }
+    if (!id || !approvalId || !requestId || !origin) return null;
     if (![createdAt, updatedAt].every(Number.isFinite)
       || createdAt < 0
       || updatedAt < createdAt) return null;
     if (raw.state === 'rejected') {
       if (!Number.isFinite(expiresAt)
         || expiresAt <= updatedAt
-        || expiresAt > updatedAt + SEND_OPERATION_RETENTION_MS
-        || expiresAt <= now()) return null;
+        || expiresAt > updatedAt + SEND_OPERATION_RETENTION_MS) return null;
     }
     let intent;
-    let computed;
     let inputKey;
+    const txid = typeof raw.txid === 'string' ? raw.txid.toLowerCase() : '';
+    if (!/^[0-9a-f]{64}$/.test(txid)) return null;
     try {
       intent = normalizedSendIntent(raw.intent);
-      computed = computeTransactionId(raw.restTransaction);
-      inputKey = transactionInputKey(raw.restTransaction);
+      if (raw.format === 3) {
+        if (raw.checksum !== receiptChecksum(raw) || raw.inputKey.length > MAX_SIGNED_TRANSACTION_CHARS ||
+            (raw.owner !== null && !/^[0-9a-f]{64}$/.test(raw.owner))) return null;
+        inputKey = canonicalInputKey(raw.inputKey.split('|').map(point => {
+          const [transactionId, index] = point.split(':');
+          return { transactionId, index };
+        }));
+      } else {
+        // Migrate old bodies only after validating their ID and every outpoint.
+        if (raw.format !== undefined || !raw.restTransaction || raw.state === 'interrupted' ||
+            JSON.stringify(raw.restTransaction).length > MAX_SIGNED_TRANSACTION_CHARS ||
+            computeTransactionId(raw.restTransaction) !== txid) return null;
+        inputKey = transactionInputKey(raw.restTransaction);
+      }
     } catch { return null; }
-    const txid = typeof raw.txid === 'string' ? raw.txid.toLowerCase() : '';
-    if (!/^[0-9a-f]{64}$/.test(txid) || computed !== txid) return null;
     if (raw.inputKey !== undefined && raw.inputKey !== inputKey) return null;
     return {
       id,
@@ -269,16 +350,16 @@ export function createWorkerRouter({
       origin,
       intent,
       intentKey: sendIntentKey(origin, intent),
+      owner: raw.format === 3 ? raw.owner : null,
       inputKey,
       txid,
-      state: raw.state,
-      restTransaction: structuredClone(raw.restTransaction),
+      state: raw.state === 'broadcasting' ? 'unknown' : raw.state === 'signed' ? 'interrupted' : raw.state,
       createdAt,
       updatedAt,
       // Legacy builds attached a wall-clock expiry to every state. Preserve a deadline only
       // for a definitive rejection; time cannot settle a submitted transaction.
       expiresAt: raw.state === 'rejected' ? expiresAt : null,
-      error: typeof raw.error === 'string' ? raw.error.slice(0, 1000) : null,
+      error: null,
       restored: true,
     };
   }
@@ -286,7 +367,7 @@ export function createWorkerRouter({
   function storedSnapshot() {
     return approvalStoreEnvelope(
       [...pending.values()].map(approvalMetadata),
-      [...sendOperations.values()],
+      [...sendOperations.values()].map(item => ({ ...item, checksum: receiptChecksum(item) })),
     );
   }
 
@@ -327,19 +408,18 @@ export function createWorkerRouter({
         // A known-expired record can be discarded. Anything else that cannot be verified
         // may represent a transaction already submitted before a storage/schema fault, so
         // dropping it would allow a replacement payment to be signed.
-        const storedExpiry = Number(raw?.expiresAt);
-        if (raw?.state === 'rejected' && Number.isFinite(storedExpiry) && storedExpiry <= now()) continue;
         const operation = validRestoredSendOperation(raw);
+        if (operation?.state === 'rejected' && operation.expiresAt <= now()) continue;
         if (!operation || restoredSendOperations.has(operation.id)
           || (operation.state !== 'rejected' && (
-            restoredIntentKeys.has(operation.intentKey)
+            restoredIntentKeys.has(operation.owner + ':' + operation.intentKey)
             || restoredInputKeys.some((inputKey) => inputKeysOverlap(inputKey, operation.inputKey))
           ))) {
           throw new Error('The durable send journal contains an invalid active record.');
         }
         restoredSendOperations.set(operation.id, operation);
         if (operation.state !== 'rejected') {
-          restoredIntentKeys.add(operation.intentKey);
+          restoredIntentKeys.add(operation.owner + ':' + operation.intentKey);
           restoredInputKeys.push(operation.inputKey);
         }
       }
@@ -517,7 +597,7 @@ export function createWorkerRouter({
   function assertBeforeUse(item) {
     if (item.withdrawn) throw item.withdrawn;
     if (consuming.get(item.id) !== item) throw new Error(APPROVAL_CANCELLED_ERROR);
-    if (approvalRemainingMs(item.expiresAt, now()) <= 0) throw new Error(APPROVAL_TIMEOUT_ERROR);
+    if (now() < item.createdAt || approvalRemainingMs(item.expiresAt, now()) <= 0) throw new Error(APPROVAL_TIMEOUT_ERROR);
     assertAdmissionCurrent(item.origin, item.admission);
   }
 
@@ -603,20 +683,27 @@ export function createWorkerRouter({
     return [...sendOperations.values()].find((operation) => operation.approvalId === String(approvalId)) || null;
   }
 
-  function blockingOperation(origin, intent) {
+  function blockingOperation(origin, intent, observedOwner) {
     if (pruneSendOperations()) persistPending().catch(reportPersistenceError);
+    if (sendOperations.size === 0) return null;
     const key = sendIntentKey(origin, intent);
+    // Background requests have already read the account through accountsFor.
+    // Calling receiveAddress here counts as activity and extends the idle lock.
+    const owner = observedOwner === undefined ? activeOwner() : observedOwner;
     return [...sendOperations.values()]
-      .filter((operation) => operation.intentKey === key && operation.state !== 'rejected')
+      .filter((operation) => operation.intentKey === key && operation.state !== 'rejected'
+        && owner && (!operation.owner || operation.owner === owner))
       .sort((a, b) => b.createdAt - a.createdAt)[0] || null;
   }
 
   function blockingInputOperation(inputKey) {
     if (pruneSendOperations()) persistPending().catch(reportPersistenceError);
-    return [...sendOperations.values()]
+    const other = [...sendOperations.values()]
       .filter((operation) => operation.state !== 'rejected'
         && inputKeysOverlap(operation.inputKey, inputKey))
       .sort((a, b) => b.createdAt - a.createdAt)[0] || null;
+    if (other) requireOwner(other);
+    return other;
   }
 
   function operationError(operation, detail = operation.error) {
@@ -655,17 +742,16 @@ export function createWorkerRouter({
     );
   }
 
-  function queuedRecoveryError(operation, state, detail) {
+  function persistenceOutcomeError(operation, state, detail) {
     operation.state = state;
     operation.updatedAt = now();
     operation.expiresAt = null;
-    operation.error = String(detail || 'The signed transaction remains queued for exact recovery.').slice(0, 1000);
+    operation.error = String(detail || 'The wallet could not save a final payment status.').slice(0, 1000);
     return operationError(operation, operation.error);
   }
 
   async function finishSendOperation(operation, state, error = null) {
-    const priorState = operation.state;
-    const settledAt = now();
+    const settledAt = Math.max(operation.updatedAt, now());
     operation.state = state;
     operation.updatedAt = settledAt;
     // Only a definitive rejection may age out. Acceptance does not prove the caller received
@@ -678,62 +764,62 @@ export function createWorkerRouter({
       reportPersistenceError(persistError);
       if (state === 'rejected') {
         // A definitive node rejection is safe to expose only after the durable broadcasting
-        // record is removed or replaced. Otherwise a restarted worker can replay it after the
-        // caller was told to retry and create a second payment.
-        throw queuedRecoveryError(
+        // record has been replaced. A stale record must keep blocking replacements.
+        throw persistenceOutcomeError(
           operation,
-          priorState === 'signed' ? 'signed' : 'broadcasting',
+          'unknown',
           `The node rejected this transaction, but the wallet could not safely record that result: ${String(persistError?.message || persistError)}`,
         );
       }
       // ACCEPTED remains an exact known receipt. UNKNOWN already blocks a replacement. In both
-      // cases an older durable record can replay only the same signed body after restart.
+      // cases a restarted worker retains its guard without ever replaying a payment.
     }
   }
 
-  async function runSendOperation(operation) {
+  async function runSendOperation(operation, signedBody = null) {
     if (operation.state === 'accepted') return operation.txid;
     if (operation.state === 'unknown') throw operationError(operation);
     if (operation.state === 'rejected') throw new Error(operation.error || 'The node rejected this transaction.');
-    const existing = sendTasks.get(operation.id);
-    if (existing) return existing;
+    if (operation.state === 'interrupted') {
+      throw new Error('The previous payment stopped before submission. Review and clear it in the wallet first.');
+    }
+    // Only the active approval owns the ephemeral signed body. Loading a record,
+    // a duplicate page request, or opening the popup cannot start a send.
+    if (!signedBody || operation.state !== 'signed') throw operationError(operation);
 
-    const task = (async () => {
-      const priorState = operation.state;
-      const priorAttemptMayHaveRun = priorState === 'broadcasting';
-      operation.state = 'broadcasting';
-      operation.updatedAt = now();
-      try {
-        // The exact signed body and txid are already stored in state `signed`. Persist the
-        // transition too, so a waking worker knows network I/O may have started.
-        await persistPending();
-      } catch (error) {
-        reportPersistenceError(error);
-        throw queuedRecoveryError(
-          operation,
-          priorState,
-          'No POST ran in this attempt, but the signed transaction remains queued for exact recovery and may be submitted later.',
-        );
-      }
+    operation.state = 'broadcasting';
+    operation.updatedAt = now();
+    try {
+      // A waking worker must know network I/O may have started before any POST.
+      await persistPending();
+    } catch (error) {
+      reportPersistenceError(error);
+      throw persistenceOutcomeError(
+        operation,
+        'interrupted',
+        'Submission stopped before the network request. The wallet could not save the receipt.',
+      );
+    }
 
-      try {
-        const returned = String(await broadcastSignedTransaction(operation.restTransaction)).toLowerCase();
-        if (returned !== operation.txid) {
-          throw operationError(operation, `A node returned a different transaction id (${returned}).`);
-        }
-        await finishSendOperation(operation, 'accepted');
-        return operation.txid;
-      } catch (error) {
-        if (error?.outcomeUnknown || priorAttemptMayHaveRun) {
-          await finishSendOperation(operation, 'unknown', error);
-          throw operationError(operation, error.message);
-        }
-        await finishSendOperation(operation, 'rejected', error);
-        throw error;
+    try {
+      const accountAddress = !keyring.locked() && keyring.receiveAddress().signingAddress;
+      if (!accountAddress || ownerTag(accountAddress) !== operation.owner) {
+        throw Object.assign(new Error('The active wallet changed before submission.'),{beforeDispatch:true});
       }
-    })().finally(() => sendTasks.delete(operation.id));
-    sendTasks.set(operation.id, task);
-    return task;
+      const returned = String(await broadcastSignedTransaction(signedBody,{accountAddress})).toLowerCase();
+      if (returned !== operation.txid) {
+        throw operationError(operation, `A node returned a different transaction id (${returned}).`);
+      }
+      await finishSendOperation(operation, 'accepted');
+      return operation.txid;
+    } catch (error) {
+      if (error?.outcomeUnknown || !(error?.nodeVerdict === true || error?.beforeDispatch === true)) {
+        await finishSendOperation(operation, 'unknown', error);
+        throw operationError(operation, error.message);
+      }
+      await finishSendOperation(operation, 'rejected', error);
+      throw error;
+    }
   }
 
   async function journalSignedSend({
@@ -742,13 +828,13 @@ export function createWorkerRouter({
     requestId,
     origin,
     intent,
-    params,
-    signedTransaction = null,
+    signedTransaction,
     expectedInputKey = null,
   }) {
     if (approvalPersistenceError) throw approvalPersistenceError;
     if (!id || sendOperations.has(id)) throw new Error('Could not create a unique wallet broadcast operation. Try again.');
-    const { restTransaction } = signedTransaction || keyring.confirmSend(params);
+    const { restTransaction, owner } = signedTransaction;
+    if (!owner || owner !== activeOwner()) throw new Error('The wallet changed. Nothing was submitted.');
     const serializedLength = JSON.stringify(restTransaction).length;
     if (serializedLength > MAX_SIGNED_TRANSACTION_CHARS) {
       throw new Error('The signed transaction is too large for safe broadcast recovery. Nothing was submitted.');
@@ -769,9 +855,9 @@ export function createWorkerRouter({
       intent,
       intentKey: sendIntentKey(origin, intent),
       inputKey,
+      owner,
       txid,
       state: 'signed',
-      restTransaction: structuredClone(restTransaction),
       createdAt,
       updatedAt: createdAt,
       expiresAt: null,
@@ -780,18 +866,17 @@ export function createWorkerRouter({
     };
     sendOperations.set(operation.id, operation);
     try {
-      // This write is the money boundary. No network call happens unless the exact signed
-      // transaction and deterministic txid are recoverable after worker suspension.
+      // A receipt must survive worker suspension before any network call.
       await persistPending();
     } catch (error) {
       reportPersistenceError(error);
-      throw queuedRecoveryError(
+      throw persistenceOutcomeError(
         operation,
-        'signed',
-        'The wallet could not confirm the signed recovery write. The exact transaction remains queued here and may be submitted later.',
+        'interrupted',
+        'Submission stopped before the network request. The wallet could not save the receipt.',
       );
     }
-    return runSendOperation(operation);
+    return runSendOperation(operation, restTransaction);
   }
 
   async function confirmPendingSend(id, params) {
@@ -811,17 +896,21 @@ export function createWorkerRouter({
       }
       const existing = operationForApproval(item.id);
       if (existing) return runSendOperation(existing);
-      const expectedInputKey = requestedInputKey(params);
+      const expectedInputKey = sendReviews.get(params.reviewId)?.selected ?? requestedInputKey(params);
       refuseInputConflict(blockingInputOperation(expectedInputKey));
       // Consume the approval and clear its deadline durably before signing. The origin queue
       // then holds revoke behind the exact signed operation until its node result is journaled,
       // so disconnect cannot acknowledge and let a payment begin afterward.
       const approved = await takeApproval(item.id, { kind: APPROVAL_KINDS.SEND });
       try {
+        const prior = blockingOperation(approved.origin, requested);
+        if (prior?.state === 'accepted') throw acceptedReceiptError(prior);
+        if (prior) throw operationError(prior);
+        refuseInputConflict(blockingInputOperation(expectedInputKey));
         const signedTransaction = await keyring.withConnectedAccount(
           approved.origin,
           approved.authorizationSnapshot || approved.boundAccount,
-          () => useOnce(approved, () => keyring.confirmSend(params)),
+          () => useOnce(approved, () => confirmPayment(params,approved.id)),
         );
         const txid = await journalSignedSend({
           id: `send-${approved.id}`,
@@ -829,9 +918,8 @@ export function createWorkerRouter({
           requestId: approved.requestId,
           origin: approved.origin,
           intent: requested,
-          params,
           signedTransaction,
-          expectedInputKey,
+          expectedInputKey:signedTransaction.selected,
         });
         approved.resolve?.(txid);
         return txid;
@@ -853,9 +941,9 @@ export function createWorkerRouter({
       if (previous.state === 'unknown') throw operationError(previous);
       return runSendOperation(previous);
     }
-    const expectedInputKey = requestedInputKey(params);
+    const expectedInputKey = sendReviews.get(params.reviewId)?.selected ?? requestedInputKey(params);
     refuseInputConflict(blockingInputOperation(expectedInputKey));
-    const signedTransaction = await keyring.withCurrentWallet(() => keyring.confirmSend(params));
+    const signedTransaction = await keyring.withCurrentWallet(() => confirmPayment(params));
     const id = `send-${newApprovalId()}`;
     return journalSignedSend({
       id,
@@ -863,9 +951,8 @@ export function createWorkerRouter({
       requestId: id,
       origin: ownOrigin,
       intent,
-      params,
       signedTransaction,
-      expectedInputKey,
+      expectedInputKey:signedTransaction.selected,
     });
   }
 
@@ -881,11 +968,15 @@ export function createWorkerRouter({
     const expectedInputKey = requestedInputKey(input);
     const previousBeforeSign = blockingInputOperation(expectedInputKey);
     if (previousBeforeSign) {
-      if (previousBeforeSign.state === 'accepted') return previousBeforeSign.txid;
+      if (previousBeforeSign.state === 'accepted') throw acceptedReceiptError(previousBeforeSign);
       if (previousBeforeSign.state === 'unknown') throw operationError(previousBeforeSign);
       return runSendOperation(previousBeforeSign);
     }
-    const signedTransaction = await keyring.withCurrentWallet(() => keyring.covenantRedeem(input));
+    const signedTransaction = await keyring.withCurrentWallet(() => {
+      consumeReview(input, 'claim');
+      refuseInputConflict(blockingInputOperation(expectedInputKey));
+      return signedByCurrentWallet(() => keyring.covenantRedeem(input));
+    });
     const txid = computeTransactionId(signedTransaction.restTransaction);
     const inputKey = transactionInputKey(signedTransaction.restTransaction);
     if (inputKey !== expectedInputKey) {
@@ -896,7 +987,7 @@ export function createWorkerRouter({
         && operation.state !== 'rejected'
     ));
     if (previous) {
-      if (previous.state === 'accepted') return previous.txid;
+      if (previous.state === 'accepted') throw acceptedReceiptError(previous);
       if (previous.state === 'unknown') throw operationError(previous);
       return runSendOperation(previous);
     }
@@ -911,15 +1002,6 @@ export function createWorkerRouter({
       signedTransaction,
       expectedInputKey,
     });
-  }
-
-  function startSendRecovery() {
-    if (approvalPersistenceError) return;
-    for (const operation of sendOperations.values()) {
-      if (operation.state === 'signed' || operation.state === 'broadcasting') {
-        void runSendOperation(operation).catch(() => {});
-      }
-    }
   }
 
   async function cancelPageRequest(origin, requestId, requester) {
@@ -1042,11 +1124,14 @@ export function createWorkerRouter({
   }
 
   /** Public transaction receipts stay visible until the user acknowledges them. */
-  function walletOperationList() {
+  function walletOperationList(state) {
+    const owner = !state.locked && state.network === 'mainnet' && ownerTag(state.address);
     if (pruneSendOperations()) persistPending().catch(reportPersistenceError);
     return [...sendOperations.values()]
+      .filter(operation => owner && (!operation.owner || operation.owner === owner))
       .sort((a, b) => b.createdAt - a.createdAt)
       .map((operation) => ({
+        ...(operation.owner ? {} : { unassigned:true }),
         id: operation.id,
         kind: operation.id.startsWith('covenant-')
           ? 'covenant-redeem'
@@ -1062,13 +1147,36 @@ export function createWorkerRouter({
       }));
   }
 
+  async function checkWalletOperation(id) {
+    const operation = sendOperations.get(String(id));
+    if (operation?.state !== 'unknown') throw new Error('No matching unresolved payment.');
+    await keyring.withCurrentWallet(() => requireOwner(operation));
+    let observed;
+    try {
+      observed = await lookupTransaction(operation.txid, globalThis.AbortSignal.timeout(12_000));
+    } catch {
+      throw new Error('The transaction status is unavailable. Do not send again.');
+    }
+    if (!matchesIndexedSpend(operation.txid, operation.inputKey.split('|'), observed)) {
+      throw new Error('No accepted transaction matching every input yet. Do not send again.');
+    }
+    await keyring.withCurrentWallet(() => requireOwner(operation));
+    await pendingChain.reconcile(operation.txid, observed);
+    if (sendOperations.get(operation.id) !== operation || operation.state !== 'unknown') {
+      throw new Error('The payment status changed. Refresh the wallet.');
+    }
+    await finishSendOperation(operation, 'accepted');
+    return { txid: operation.txid, state: 'accepted' };
+  }
+
   async function dismissWalletOperation(id) {
     await initialized;
     const operation = sendOperations.get(String(id));
     if (!operation) {
       throw new Error('No retained wallet transaction with that id.');
     }
-    if (operation.state === 'signed' || operation.state === 'broadcasting') {
+    await keyring.withCurrentWallet(() => requireOwner(operation));
+    if (['signed', 'broadcasting', 'unknown'].includes(operation.state)) {
       throw new Error('This transaction is still being reconciled and cannot be dismissed yet.');
     }
     sendOperations.delete(operation.id);
@@ -1228,11 +1336,11 @@ export function createWorkerRouter({
         const accounts = await keyring.accountsFor(origin);
         assertAdmissionCurrent(origin, admission);
         const intent = normalizedSendIntent(msg.payload);
-        const previous = blockingOperation(origin, intent);
+        const previous = blockingOperation(origin, intent, ownerTag(accounts[0]));
         if (previous) {
           // Amount tuples are not idempotency keys. A later, intentional payment may have
           // the same recipient and amount, so never silently answer it with an old receipt.
-          // UNKNOWN remains blocked and an in-flight exact body remains recoverable.
+          // An uncertain or in-flight payment blocks another attempt.
           if (previous.state === 'accepted') throw acceptedReceiptError(previous);
           if (previous.state === 'unknown') throw operationError(previous);
           return runSendOperation(previous);
@@ -1260,20 +1368,24 @@ export function createWorkerRouter({
         await initialized;
         if (approvalPersistenceError) throw approvalPersistenceError;
         const state = await keyring.getState();
-        return { ...state, pending: pendingList(), walletOperations: walletOperationList() };
+        const hasUnresolvedPayment = state.locked && [...sendOperations.values()]
+          .some(operation => ['unknown','broadcasting'].includes(operation.state));
+        return { ...state, pending: pendingList(), walletOperations: walletOperationList(state), hasUnresolvedPayment };
       }
       case POPUP_MESSAGES.CREATE_WALLET: return keyring.create(p.passphrase, p.words);
       case POPUP_MESSAGES.IMPORT_WALLET: return keyring.importMnemonic(p.mnemonic, p.passphrase);
       case POPUP_MESSAGES.UNLOCK: return keyring.unlock(p.passphrase);
-      case POPUP_MESSAGES.LOCK: { keyring.lock(); return { locked: true }; }
+      case POPUP_MESSAGES.LOCK: { sendReviews.clear(); keyring.lock(); return { locked: true }; }
       case POPUP_MESSAGES.GET_RECEIVE_ADDRESS:
         return keyring.withCurrentWallet(() => keyring.receiveAddress());
       case POPUP_MESSAGES.GET_SETTINGS: return keyring.settings();
       case POPUP_MESSAGES.SET_SETTINGS: return keyring.setSettings(p.patch);
       case POPUP_MESSAGES.BUILD_SEND:
-        return keyring.withCurrentWallet(() => keyring.buildSend(p));
+        return keyring.withCurrentWallet(() => previewPayment(p));
       case POPUP_MESSAGES.CONFIRM_SEND:
-        return { txid: await confirmOwnSend(p), state: 'accepted' };
+        return { txid: await withOriginAuthorization(ownOrigin, () => confirmOwnSend(p)), state: 'accepted' };
+      case POPUP_MESSAGES.CHECK_SEND_OPERATION:
+        return checkWalletOperation(p.id);
       case POPUP_MESSAGES.DISMISS_SEND_OPERATION:
         return dismissWalletOperation(p.id);
       case POPUP_MESSAGES.CONFIRM_PENDING_SEND:
@@ -1296,7 +1408,7 @@ export function createWorkerRouter({
             const signedJson = await keyring.withConnectedAccount(
               approved.origin,
               approved.authorizationSnapshot || approved.boundAccount,
-              () => useOnce(approved, () => keyring.signPskt(approved.payload).signedJson),
+              () => useOnce(approved, () => keyring.signPskt(approved.payload, p.expectedDigests).signedJson),
             );
             approved.resolve?.(signedJson);
             return { settled: approved.id, kind: approved.kind, interrupted: false };
@@ -1327,9 +1439,10 @@ export function createWorkerRouter({
         });
       }
       case POPUP_MESSAGES.COVENANT_ADDRESS: return { covenantAddress: keyring.covenantAddressFor(p.redeemHex) };
-      case POPUP_MESSAGES.COVENANT_PREVIEW: return keyring.covenantPreview(p);
+      case POPUP_MESSAGES.COVENANT_PREVIEW:
+        return keyring.withCurrentWallet(() => previewPayment(p, 'claim'));
       case POPUP_MESSAGES.COVENANT_REDEEM:
-        return { txid: await confirmOwnCovenant(p), state: 'accepted' };
+        return { txid: await withOriginAuthorization(ownOrigin, () => confirmOwnCovenant(p)), state: 'accepted' };
       case POPUP_MESSAGES.APPROVE_CONNECT: {
         if (!p.approved) return settleApproval(p.id, false, undefined);
         const queued = pendingOfKind(p.id, APPROVAL_KINDS.CONNECT);
@@ -1383,13 +1496,15 @@ export function createWorkerRouter({
 
   /** The chrome.runtime.onMessage entry. Always RESOLVES to an envelope. */
   async function route(msg, sender) {
-    await initialized;
-    startSendRecovery();
     const kind = senderKind(sender);
     if (kind === 'foreign') return makeError(msg?.id, 'sender is not this extension');
     const defect = envelopeDefect(msg, { pageOnly: kind === 'page' });
     if (defect) return makeError(msg?.id, `refused: ${defect}`);
     try {
+      // Do not duplicate mnemonic or passphrase strings in a review snapshot.
+      if (kind === 'page' || ![POPUP_MESSAGES.CREATE_WALLET, POPUP_MESSAGES.IMPORT_WALLET,
+        POPUP_MESSAGES.UNLOCK].includes(msg.type)) msg = reviewSnapshot(msg);
+      await initialized;
       if (kind === 'page') {
         const origin = senderOrigin(sender);
         if (!origin) return makeError(msg.id, 'refused: page sender has no http(s) origin');
@@ -1404,10 +1519,7 @@ export function createWorkerRouter({
   return {
     route,
     pendingList,
-    ready: async () => {
-      await initialized;
-      startSendRecovery();
-    },
+    ready: () => initialized,
     _pendingSize: () => pending.size,
     _sendOperations: () => [...sendOperations.values()].map((item) => structuredClone(item)),
   };

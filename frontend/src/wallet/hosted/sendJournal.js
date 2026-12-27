@@ -1,28 +1,23 @@
-// sendJournal.js - durable, idempotent broadcast recovery for hosted-wallet sends.
-//
-// A browser can suspend or kill wallet.covex.studio after the node accepts a transaction but
-// before the page receives the answer. The only safe recovery is to retain and replay the exact
-// signed transaction. Signing a replacement can pay twice. This module owns that boundary:
-//
-//   signed       exact body + deterministic txid stored, no network I/O has started
-//   broadcasting durable marker stored before the first POST
-//   accepted     a node returned this same deterministic txid
-//   unknown      a POST may have succeeded, so a fresh signature is blocked
-//
-// Only public transaction data is stored. Seed material and private keys never enter this file.
+// Hosted payments. Persist only the intended action and public receipt.
+// A signed body belongs to one active click and never survives a reload.
+// A saved signed marker alone predates any POST. A broadcasting marker
+// becomes unknown after a restart. Neither can initiate a second POST.
 
+import { sha256 } from '@noble/hashes/sha256';
+import { bytesToHex } from '@noble/hashes/utils';
+import { matchesIndexedSpend, pendingChain } from '../core/pendingChain.js';
 import { explorerTxUrl } from '../core/explorer.js';
 import { broadcastTransaction, transactionIdFor } from '../core/broadcast.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
 
 export const HOSTED_SEND_JOURNAL_KEY = 'covex.hostedSendJournal.v1';
 
-const JOURNAL_VERSION = 2;
+const JOURNAL_VERSION = 3;
 const JOURNAL_LOCK_NAME = 'covex.hostedSendJournal.v1.lock';
 const MAX_OPERATIONS = 24;
 const MAX_SIGNED_TRANSACTION_CHARS = 256_000;
 const TXID_RE = /^[0-9a-f]{64}$/;
-const STATES = new Set(['signed', 'broadcasting', 'accepted', 'unknown']);
+const STATES = new Set(['signed', 'broadcasting', 'accepted', 'unknown', 'interrupted']);
 const OPERATION_TYPES = new Set(['send', 'covenant']);
 
 function clone(value) {
@@ -39,12 +34,27 @@ function canonicalKaspaAddress(raw, label) {
   return address.toLowerCase();
 }
 
+function fingerprint(value) {
+  return bytesToHex(sha256(new TextEncoder().encode(value)));
+}
+
+function paymentNote(raw) {
+  const note = String(raw?.note ?? '').trim();
+  return note ? { noteDigest: fingerprint(note) } : {};
+}
+
+function exactAmount(value) {
+  if ((typeof value === 'number' && !Number.isSafeInteger(value)) ||
+      !['number','string','bigint'].includes(typeof value) || !/^[0-9]{1,20}$/.test(String(value))) return 0n;
+  const amount = BigInt(value);
+  return amount <= 0xffffffffffffffffn ? amount : 0n;
+}
+
 function normalizedIntent(raw) {
   const origin = String(raw?.origin ?? '').trim();
   const fromAddress = canonicalKaspaAddress(raw?.fromAddress, 'sender');
   const toAddress = canonicalKaspaAddress(raw?.toAddress, 'recipient');
-  let sompi;
-  try { sompi = BigInt(String(raw?.sompi ?? '').trim()); } catch { sompi = 0n; }
+  const sompi = exactAmount(raw?.sompi);
   let parsed;
   try { parsed = new URL(origin); } catch { parsed = null; }
   if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.origin !== origin) {
@@ -53,15 +63,14 @@ function normalizedIntent(raw) {
   if (sompi <= 0n) {
     throw new Error('A hosted send needs sender, recipient, and a positive integer sompi amount.');
   }
-  const note = String(raw?.note ?? '').trim();
-  return { origin, fromAddress, toAddress, sompi: sompi.toString(), ...(note ? { note } : {}) };
+  return { origin, fromAddress, toAddress, sompi: sompi.toString(), ...paymentNote(raw) };
 }
 
 function intentKey(intent) {
   // A payment note (t184u) is part of what was paid for, so it separates records; a send with
   // no note keeps exactly its old key.
   const base = `${intent.origin}\n${intent.fromAddress}\n${intent.toAddress}\n${intent.sompi}`;
-  return intent.note ? `${base}\n${intent.note}` : base;
+  return intent.noteDigest ? `${base}\n${intent.noteDigest}` : base;
 }
 
 /** Stable identity for the coins a transaction will spend, independent of signature bytes. */
@@ -124,15 +133,13 @@ function normalizedRequest(raw) {
   const origin = String(raw?.origin ?? '').trim();
   let toAddress;
   try { toAddress = canonicalKaspaAddress(raw?.toAddress, 'recipient'); } catch { return null; }
-  let sompi;
-  try { sompi = BigInt(String(raw?.sompi ?? '').trim()); } catch { sompi = 0n; }
+  const sompi = exactAmount(raw?.sompi);
   let parsed;
   try { parsed = new URL(origin); } catch { parsed = null; }
   if (!parsed || !/^https?:$/.test(parsed.protocol) || parsed.origin !== origin || sompi <= 0n) {
     return null;
   }
-  const note = String(raw?.note ?? '').trim();
-  return { origin, toAddress, sompi: sompi.toString(), ...(note ? { note } : {}) };
+  return { origin, toAddress, sompi: sompi.toString(), ...paymentNote(raw) };
 }
 
 function unknownOutcome(operation, detail = operation.error) {
@@ -185,7 +192,7 @@ export function createHostedSendJournal(cfg = {}) {
   if (storage === undefined) {
     try { storage = globalThis.localStorage; } catch { storage = null; }
   }
-  const broadcast = cfg.broadcast ?? ((transaction) => broadcastTransaction(transaction));
+  const broadcast = cfg.broadcast ?? broadcastTransaction;
   const computeTransactionId = cfg.computeTransactionId ?? transactionIdFor;
   const now = cfg.now ?? (() => Date.now());
   const newId = cfg.newId ?? (() => globalThis.crypto?.randomUUID?.()
@@ -199,30 +206,46 @@ export function createHostedSendJournal(cfg = {}) {
   const tasks = new Map();
   let storageFailure = null;
   let lockHeld = false;
+  let needsMigration = false;
 
   function reportChange() {
     try { onChange(); } catch { /* rendering cannot weaken the journal */ }
   }
 
-  function validStoredOperation(raw) {
+  // Detect accidental record corruption, including changes to the status.
+  // Local storage is never evidence of a chain result.
+  function receiptDigest(record) {
+    return fingerprint(JSON.stringify([record.id, intentKey(record.intent), record.txid, record.inputKey,
+      record.operationType, record.state, record.createdAt, record.updatedAt]));
+  }
+
+  function validStoredOperation(raw, version) {
     if (!raw || typeof raw !== 'object' || !STATES.has(raw.state)) return null;
     const id = typeof raw.id === 'string' && raw.id.length <= 200 ? raw.id : null;
     const createdAt = Number(raw.createdAt);
     const updatedAt = Number(raw.updatedAt);
     if (!id || ![createdAt, updatedAt].every(Number.isFinite) || updatedAt < createdAt) return null;
+    const txid = String(raw.txid ?? '').toLowerCase();
+    if (!TXID_RE.test(txid)) return null;
     let intent;
-    let restTransaction;
-    let computed;
     let computedInputKey;
     try {
       intent = normalizedIntent(raw.intent);
-      restTransaction = clone(raw.restTransaction);
-      if (JSON.stringify(restTransaction).length > MAX_SIGNED_TRANSACTION_CHARS) return null;
-      computed = computeTransactionId(restTransaction);
-      computedInputKey = transactionInputKey(restTransaction);
+      if (version === JOURNAL_VERSION) {
+        if (raw.restTransaction !== undefined || raw.intent.note !== undefined ||
+            raw.receiptDigest !== receiptDigest(raw)) return null;
+        if (raw.intent.noteDigest !== undefined) {
+          if (!TXID_RE.test(raw.intent.noteDigest)) return null;
+          intent.noteDigest = raw.intent.noteDigest;
+        }
+        computedInputKey = canonicalInputKey(raw.inputKey);
+      } else {
+        // Validate legacy signed records without ever using them to send.
+        if (JSON.stringify(raw.restTransaction).length > MAX_SIGNED_TRANSACTION_CHARS ||
+            computeTransactionId(raw.restTransaction) !== txid) return null;
+        computedInputKey = transactionInputKey(raw.restTransaction);
+      }
     } catch { return null; }
-    const txid = String(raw.txid ?? '').toLowerCase();
-    if (!TXID_RE.test(txid) || computed !== txid) return null;
     if (raw.inputKey !== undefined && raw.inputKey !== computedInputKey) return null;
     const operationType = raw.operationType === undefined ? 'send' : String(raw.operationType);
     if (!OPERATION_TYPES.has(operationType)) return null;
@@ -233,11 +256,10 @@ export function createHostedSendJournal(cfg = {}) {
       txid,
       inputKey: computedInputKey,
       operationType,
-      state: raw.state,
-      restTransaction,
+      state: raw.state === 'broadcasting' ? 'unknown' : raw.state === 'signed' ? 'interrupted' : raw.state,
       createdAt,
       updatedAt,
-      error: raw.error ? String(raw.error).slice(0, 1000) : null,
+      error: null,
       restored: true,
     };
   }
@@ -256,7 +278,7 @@ export function createHostedSendJournal(cfg = {}) {
       const value = JSON.parse(text);
       // v1 records carried a wall-clock expiresAt field. Time never proves a submitted
       // transaction was rejected, so retain those records and simply ignore that field.
-      if (!value || ![1, JOURNAL_VERSION].includes(value.version) || !Array.isArray(value.operations)) {
+      if (!value || ![1, 2, JOURNAL_VERSION].includes(value.version) || !Array.isArray(value.operations)) {
         throw new Error('The saved transaction journal has an unsupported format.');
       }
       if (value.operations.length > MAX_OPERATIONS) {
@@ -266,7 +288,7 @@ export function createHostedSendJournal(cfg = {}) {
       const restoredIntents = new Set();
       const restoredInputs = [];
       for (const raw of value.operations) {
-        const operation = validStoredOperation(raw);
+        const operation = validStoredOperation(raw, value.version);
         if (!operation || restored.has(operation.id)
           || restoredIntents.has(operation.intentKey)
           || restoredInputs.some((inputKey) => inputKeysOverlap(inputKey, operation.inputKey))) {
@@ -276,6 +298,8 @@ export function createHostedSendJournal(cfg = {}) {
         restoredIntents.add(operation.intentKey);
         restoredInputs.push(operation.inputKey);
       }
+      needsMigration = value.version !== JOURNAL_VERSION ||
+        value.operations.some(row => row.state === 'signed' || row.state === 'broadcasting');
       operations.clear();
       for (const operation of restored.values()) operations.set(operation.id, operation);
     } catch (error) {
@@ -293,10 +317,9 @@ export function createHostedSendJournal(cfg = {}) {
         inputKey: operation.inputKey,
         operationType: operation.operationType,
         state: operation.state,
-        restTransaction: operation.restTransaction,
+        receiptDigest: receiptDigest(operation),
         createdAt: operation.createdAt,
         updatedAt: operation.updatedAt,
-        error: operation.error,
       })),
     };
   }
@@ -305,7 +328,10 @@ export function createHostedSendJournal(cfg = {}) {
     if (storageFailure) throw storageFailure;
     if (!lockHeld) throw new Error('Transaction journal writes require the cross-tab wallet lock.');
     try {
-      storage.setItem(HOSTED_SEND_JOURNAL_KEY, JSON.stringify(snapshot()));
+      const text = JSON.stringify(snapshot());
+      storage.setItem(HOSTED_SEND_JOURNAL_KEY, text);
+      if (storage.getItem(HOSTED_SEND_JOURNAL_KEY) !== text) throw new Error('Journal write was not retained.');
+      needsMigration = false;
     } catch (error) {
       storageFailure = new Error('Durable transaction recovery storage could not be written.', { cause: error });
       throw storageFailure;
@@ -332,7 +358,7 @@ export function createHostedSendJournal(cfg = {}) {
       .filter((operation) => operation.intent.origin === request.origin
         && operation.intent.toAddress === request.toAddress
         && operation.intent.sompi === request.sompi
-        && (operation.intent.note || '') === (request.note || ''))
+        && operation.intent.noteDigest === request.noteDigest)
       .sort((a, b) => b.createdAt - a.createdAt)[0] || null;
   }
 
@@ -405,6 +431,7 @@ export function createHostedSendJournal(cfg = {}) {
           // storage snapshot, never the stale in-memory map, decides whether signing is allowed.
           reloadFromStorage();
           assertReady();
+          if (needsMigration) persist();
           return await fn();
         } finally {
           lockHeld = false;
@@ -432,42 +459,39 @@ export function createHostedSendJournal(cfg = {}) {
     reportChange();
   }
 
-  async function runLocked(operation) {
+  async function runLocked(operation, signed, accountAddress) {
     if (!lockHeld) throw new Error('Transaction recovery must run under the cross-tab wallet lock.');
     if (operation.state === 'accepted') return operation.txid;
     if (operation.state === 'unknown') throw unknownOutcome(operation);
+    if (!signed || operation.state !== 'signed') {
+      throw new Error('An interrupted review cannot send. Check Transaction recovery before starting a new review.');
+    }
     const current = tasks.get(operation.id);
     if (current) return current;
 
     const task = (async () => {
-      const priorState = operation.state;
-      const priorAttemptMayHaveRun = priorState === 'broadcasting';
       operation.state = 'broadcasting';
       operation.updatedAt = now();
       try {
-        // This durable transition happens before POST. If it cannot be written, no request is
-        // issued now, but the exact signed transaction stays in the earlier recoverable state.
+        // Commit the possible-dispatch marker before any network call.
         persist();
       } catch (error) {
-        // A reload will recover that earlier record and can submit it later. Calling this a safe
-        // failure would let the owner create a replacement before exact recovery runs.
-        operation.state = priorState;
+        operation.state = 'interrupted';
         operation.updatedAt = now();
-        operation.error = `No POST ran in this wallet session, but the signed transaction remains queued for exact recovery and may be submitted after reload: ${safeError(error)}`;
         reportChange();
-        throw unknownOutcome(operation, operation.error);
+        throw new Error('Could not record the payment. Nothing was broadcast. Check Transaction recovery.', { cause:error });
       }
       reportChange();
 
       try {
-        const returned = String(await broadcast(operation.restTransaction)).toLowerCase();
+        const returned = String(await broadcast(signed, {accountAddress})).toLowerCase();
         if (returned !== operation.txid) {
           throw unknownOutcome(operation, `A node returned a different transaction id (${returned}).`);
         }
         await recordOutcome(operation, 'accepted');
         return operation.txid;
       } catch (error) {
-        if (error?.outcomeUnknown || priorAttemptMayHaveRun) {
+        if (error?.outcomeUnknown || (!error?.nodeVerdict && !error?.beforeDispatch)) {
           await recordOutcome(operation, 'unknown', error);
           throw unknownOutcome(operation, safeError(error));
         }
@@ -494,6 +518,7 @@ export function createHostedSendJournal(cfg = {}) {
 
   async function submit({
     intent: rawIntent,
+    accountAddress,
     restTransaction,
     sign,
     operationType = 'send',
@@ -508,7 +533,7 @@ export function createHostedSendJournal(cfg = {}) {
       throw new Error('Transaction recovery needs exactly one signed transaction or signing callback.');
     }
     return withJournalLock(async () => {
-      const previous = find(intent);
+      const previous = [...operations.values()].find(operation => operation.intentKey === intentKey(intent));
       if (previous) {
         if (previous.state === 'accepted') throw acceptedReceiptError(previous);
         return runLocked(previous);
@@ -519,6 +544,10 @@ export function createHostedSendJournal(cfg = {}) {
           if (previousInputs.state === 'accepted') throw acceptedReceiptError(previousInputs);
           return runLocked(previousInputs);
         }
+      }
+
+      if (operations.size >= MAX_OPERATIONS) {
+        throw new Error('Too many transaction records are retained. Clear checked terminal receipts before sending again.');
       }
 
       // The callback executes only after this tab owns the cross-context lock and has re-read
@@ -551,9 +580,6 @@ export function createHostedSendJournal(cfg = {}) {
       if (!id || id.length > 200 || operations.has(id)) {
         throw new Error('Could not create a unique transaction recovery record. Nothing was submitted.');
       }
-      if (operations.size >= MAX_OPERATIONS) {
-        throw new Error('Too many transaction records are retained. Clear checked terminal receipts before sending again.');
-      }
       const createdAt = now();
       const operation = {
         id,
@@ -563,7 +589,6 @@ export function createHostedSendJournal(cfg = {}) {
         inputKey,
         operationType,
         state: 'signed',
-        restTransaction: signed,
         createdAt,
         updatedAt: createdAt,
         error: null,
@@ -571,7 +596,7 @@ export function createHostedSendJournal(cfg = {}) {
       };
       operations.set(id, operation);
       try {
-        // Money boundary: exact signed bytes and local txid are durable before network I/O.
+        // Record intent, input identities and deterministic ID before network I/O.
         persist();
       } catch (error) {
         operations.delete(id);
@@ -579,7 +604,7 @@ export function createHostedSendJournal(cfg = {}) {
         throw new Error('The wallet could not safely save the signed transaction. Nothing was broadcast.', { cause: error });
       }
       reportChange();
-      return runLocked(operation);
+      return runLocked(operation, signed, accountAddress);
     });
   }
 
@@ -587,21 +612,32 @@ export function createHostedSendJournal(cfg = {}) {
     const wantedId = String(operation?.id ?? '');
     return withJournalLock(async () => {
       const current = operations.get(wantedId);
-      if (!current) throw new Error('This transaction recovery record was cleared in another wallet tab.');
+      if (!current || operation.txid !== current.txid ||
+          operation.intent?.fromAddress !== current.intent.fromAddress ||
+          intentKey(operation.intent) !== current.intentKey) {
+        throw new Error('This transaction recovery record changed in another wallet tab.');
+      }
       return runLocked(current);
     });
   }
 
   async function recover() {
+    // The locked read migrates legacy records. Loading the wallet never
+    // dispatches, looks up a transaction or prompts for approval.
+    return withJournalLock(async () => list());
+  }
+
+  async function reconcile(id, observed) {
     return withJournalLock(async () => {
-      const recoverable = [...operations.values()]
-        .filter((operation) => operation.state === 'signed' || operation.state === 'broadcasting');
-      const results = [];
-      for (const operation of recoverable) {
-        try { results.push({ status: 'fulfilled', value: await runLocked(operation) }); }
-        catch (reason) { results.push({ status: 'rejected', reason }); }
+      const current = operations.get(String(id));
+      if (!current || current.state !== 'unknown' ||
+          !matchesIndexedSpend(current.txid, current.inputKey.split('|'), observed)) {
+        throw new Error('Check transaction history. The indexed payment does not match the saved inputs.');
       }
-      return results;
+      await pendingChain.reconcile(current.txid, observed);
+      await recordOutcome(current, 'accepted');
+      assertReady();
+      return current.txid;
     });
   }
 
@@ -609,12 +645,12 @@ export function createHostedSendJournal(cfg = {}) {
     return withJournalLock(async () => {
       const operation = operations.get(String(id));
       if (!operation) return false;
-      if (operation.state !== 'accepted' && operation.state !== 'unknown') {
-        throw new Error('A transaction can be cleared only after it reaches a terminal result.');
+      if (operation.state !== 'accepted' && operation.state !== 'interrupted') {
+        throw new Error('Check the transaction first. An unresolved payment cannot be cleared.');
       }
       operations.delete(operation.id);
       try {
-        // Removing UNKNOWN is itself a money boundary. If this write fails, restore the record
+        // Removing a receipt is itself a money boundary. If this write fails, restore the record
         // in memory and keep new signing disabled, so a click can never clear only the pixels.
         persist();
       } catch (error) {
@@ -649,6 +685,7 @@ export function createHostedSendJournal(cfg = {}) {
   return {
     submit,
     recover,
+    reconcile,
     resume,
     find,
     findRequest,

@@ -112,7 +112,9 @@ export function decodeBuiltTransaction(built) {
 }
 
 function sompiLine(value) {
-  const kas = Number(value) / 1e8;
+  const n = BigInt(value);
+  const fraction = String(n % 100000000n).padStart(8,'0').replace(/0+$/, '');
+  const kas = String(n / 100000000n) + (fraction ? '.' + fraction : '');
   return `${value.toString()} sompi (${kas} KAS)`;
 }
 
