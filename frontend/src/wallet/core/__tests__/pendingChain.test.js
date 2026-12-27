@@ -407,6 +407,65 @@ describe('D2b displacement across cooperating tabs', () => {
     expect(first.merge('51',[coin(3)])).toEqual([coin(3)]);
   });
 
+  it.each(['parent','self','second input','partial write','sibling output','unrelated'])(
+    'keeps reconciliation consistent with a displaced %s during a lost response', async conflict=>{
+      const {tab,tick,storage}=context();
+      const first=tab(), send=vi.fn(async()=>true);
+      await first.submit(id(1),spend(0),send,alice);
+      await first.submit(id(2),spend(1),send,alice);
+      expect(first.merge('51',[]).map(c=>c.txid)).toEqual([id(2)]);
+      await first.submit(id(8),spend(6),send,bob);
+      const tx=spend(2);
+      tx.inputs.push(...spend(7).inputs);
+      let failedWrite;
+      const lost=vi.fn(async()=>{
+        const other=tab();
+        if (conflict==='parent') other.invalidate(id(1));
+        if (conflict==='self') other.invalidate(id(3));
+        if (conflict==='second input') other.invalidate(id(7),0);
+        if (conflict==='sibling output') other.invalidate(id(2),1);
+        if (conflict==='unrelated') other.invalidate(id(8));
+        if (conflict==='partial write') {
+          // A storage failure can preserve the input stop but lose the
+          // descendant marker. A new tab has to check both.
+          const persist=storage.setItem;
+          storage.setItem=(key,value)=>{ if (!key.endsWith(id(3))) persist(key,value); };
+          try { other.invalidate(id(2),0); } catch (error) { failedWrite=error; }
+          finally { storage.setItem=persist; }
+        }
+        throw new Error('Interrupted after dispatch');
+      });
+      await expect(first.submit(id(3),tx,lost,alice)).rejects.toMatchObject({outcomeUnknown:true});
+      if (conflict==='partial write') {
+        expect(failedWrite?.message).toMatch(/storage/);
+        expect(tab().isInvalid(id(2),0)).toBe(true);
+        expect(tab().isInvalid(id(3))).toBe(false);
+      }
+      if (conflict==='unrelated') expect(tab().isInvalid(id(8))).toBe(true);
+      if (conflict==='sibling output') expect(tab().isInvalid(id(2),1)).toBe(true);
+      const observed={transaction_id:id(3),is_accepted:true,inputs:[2,7].map(n=>({
+        previous_outpoint_hash:id(n),previous_outpoint_index:0,
+      }))};
+      const next=vi.fn(async()=>true);
+      if (!['sibling output','unrelated'].includes(conflict)) {
+        await expect(first.reconcile(id(3),observed)).rejects.toThrow(/changed/);
+        tick(89999);
+        await expect(tab().reconcile(id(3),observed)).rejects.toThrow(/changed/);
+        expect(tab().merge('51',[coin(3),coin(8)])).toEqual([coin(8)]);
+        await expect(tab().submit(id(4),spend(3),next,bob)).rejects.toMatchObject({beforeDispatch:true});
+        tick(1);
+        expect(tab().unresolved(alice)).toHaveLength(1);
+        expect(tab().merge('51',[coin(3)])).toEqual([]);
+        await expect(tab().reconcile(id(3),{...observed,is_accepted:false})).rejects.toThrow(/match/);
+        expect(tab().unresolved(alice)).toHaveLength(1);
+      }
+      await expect(tab().reconcile(id(3),observed)).resolves.toBe(true);
+      expect(tab().unresolved(alice)).toEqual([]);
+      expect(tab().merge('51',[coin(3)])).toEqual([coin(3)]);
+      expect(next).not.toHaveBeenCalled();
+      expect(lost).toHaveBeenCalledOnce();
+    });
+
   it('keeps an unresolved parent reserved even when a stale index entry suggests an output', async () => {
     const {tab,tick}=context();
     const send=vi.fn(async()=>true);

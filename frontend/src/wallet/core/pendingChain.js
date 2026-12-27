@@ -274,6 +274,10 @@ export function createPendingChain({
     return blocked(txid) || (index !== undefined && blocked(keyOf(txid,index)));
   }
 
+  function displaced(id,spent) {
+    return isInvalid(id) || spent.some(key => isInvalid(key.slice(0,64),key.slice(65)));
+  }
+
   function invalidate(id,index) {
     prune();
     const txid = String(id).toLowerCase();
@@ -401,7 +405,7 @@ export function createPendingChain({
       // A displaced input can be observed while the reservation promise
       // settles. Check again synchronously at the transport boundary.
       try {
-        if (isInvalid(id) || spent.some(key => isInvalid(key.slice(0,64),key.slice(65)))) {
+        if (displaced(id,spent)) {
           throw new Error('This output changed. Refresh its status before signing.');
         }
       } catch (error) { throw beforeDispatchError(error); }
@@ -450,6 +454,11 @@ export function createPendingChain({
       if (!current) return false;
       if (!matchesIndexedSpend(id,current.spent,observed)) {
         throw new Error('Check transaction history. The indexed transaction does not match all reserved inputs.');
+      }
+      // An indexer can still show the old branch after another tab saw a
+      // displacement. Keep the durable guard until a fresh, consistent check.
+      if (displaced(id,current.spent)) {
+        throw new Error('The transaction or an input changed. Check your transaction history again after the network updates.');
       }
       const row = {spent:current.spent, owner:current.owner, createdAt:current.createdAt, outputs:[], until:now() + ttl};
       save(id,row);
