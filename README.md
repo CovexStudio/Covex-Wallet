@@ -29,7 +29,7 @@ Open the account button on [Covex](https://covex.studio) to check the selected a
 
 ## Funding a covenant
 
-Try the [editable Studio example](https://github.com/CovexStudio/Covex/blob/development/astra-ultra/docs/showcase/README.md) before connecting. Creating or exporting a design requires no approval.
+Try the [editable Studio example](https://github.com/CovexStudio/Covex/blob/e3b43320535defb2625fdff662ff4d5352486d26/docs/showcase/README.md) before connecting. You can edit and export the design locally without wallet approval.
 
 Use [Build](https://covex.studio/build) to write or import the covenant and test its spending paths. In **Review & Fund**, compare the script, amount and change with the wallet review. Funding commits KAS to the selected output. A later refund is possible only if its conditions are met.
 
