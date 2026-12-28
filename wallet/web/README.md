@@ -17,17 +17,20 @@ The hosted wallet and extension use the same local checks for mainnet links to [
 
 ## Build and check
 
-Follow the [shared tooling guide](https://github.com/CovexStudio/Covex-Wallet#build-and-test). From `Covex/frontend`, with Playwright engines installed, run
+Use the [paired source guide](../../README.md#build-and-test) to select compatible site and wallet revisions. Install the pinned dependencies and Playwright engines. From `Covex/frontend`, run these checks in an isolated environment with no personal wallet or external network access.
 
 ```sh
-npm run build:webwallet
+node scripts/check-wallet-parity.mjs --candidate
+npm run build:webwallet -- --preview
 node scripts/check-wallet-review.mjs chromium firefox webkit
 ```
 
-The [builder](build.mjs) writes `Covex/wallet/web/dist/`. It generates versioned asset URLs, a service worker cache name and `build-info.json`. Build metadata identifies the wallet source commit, hosted protocol version and shell hash. The [app](app.js) uses the [shared wallet core](../../frontend/src/wallet/core/).
+The [builder](build.mjs) bundles the [app](app.js) and [shared wallet core](../../frontend/src/wallet/core/) in `Covex/wallet/web/dist/`. It generates versioned asset URLs, a service worker cache name and `build-info.json`. The review harness substitutes a test keyring. A preview opened outside the harness can still request real wallet operations.
 
 ## Release compatibility
 
-The hosted wallet and Covex have separate release versions. Verify the hosted wallet first, then rebuild the site against that wallet revision. Compare the [wallet](https://wallet.covex.studio/build-info.json) and [site](https://covex.studio/build-info.json) protocol versions. Check each commit against the corresponding release record. A local source comparison alone cannot establish what a browser loaded.
+The site and hosted wallet share one release identity. Build both from the same clean checkouts, pinned by full `COVEX_COMMIT_SHA` and `COVEX_WALLET_COMMIT_SHA` values. Verify and promote the two artifacts together.
+
+Compare the [wallet](https://wallet.covex.studio/build-info.json) and [site](https://covex.studio/build-info.json) metadata with the approved release record. Both must show `release: true`, `dirty: false` and identical `commit`, `wallet_commit` and `protocol_version` values. Check the hosted wallet's `shell_hash` against the loaded `app.js`, `style.css` and active `sw.js` versions. If any value differs, stop before approving a request. Reload both applications and verify the pair again.
 
 [Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md)&emsp;[Returning to the app](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md#returning-to-the-app)

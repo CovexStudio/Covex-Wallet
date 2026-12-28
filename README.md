@@ -114,15 +114,44 @@ The [keyring](frontend/src/wallet/core/keyring.js) derives an encryption key fro
 
 ## Build and test
 
-This repository publishes the wallet source tree. Its build tooling, pinned dependencies and browser harness live in [Covex](https://github.com/CovexStudio/Covex). Use sibling checkouts on `main`, Node.js 22 and npm. The parity check compares tracked wallet runtime files before building from the Covex checkout.
+Wallet source lives here. [Covex](https://github.com/CovexStudio/Covex) supplies the build tools, dependency lockfile and browser harness. The two repositories share wallet code and can advance at different times. Use Node.js 22 and sibling checkouts at the exact revisions listed together in the release record. Stop if either revision is unavailable or the source comparison fails.
+
+### Reproduce a source comparison
+
+This source pair includes the payment recovery fix for overlapping reviews. The comparison covers 102 runtime files, including shared helpers. Use it to verify that the source files match. It does not establish which version is live or authorize a payment.
+
+Run this in a fresh directory. It checks out both revisions without changing an existing workspace or installing packages.
 
 ```sh
-git clone https://github.com/CovexStudio/Covex-Wallet.git
-git clone https://github.com/CovexStudio/Covex.git
-cd Covex/frontend
-npm ci
-node scripts/check-wallet-parity.mjs
-npm test -- --maxWorkers=4 src/wallet/
+(
+  set -eu
+  mkdir covex-wallet-check
+  cd covex-wallet-check
+  site=0768a620d8c53694210718cb730f1da0542e1a60
+  wallet=795c35b019ce256bc5ca83dde284f1c14774e8c7
+  git init -q Covex
+  git init -q Covex-Wallet
+  git -C Covex fetch --depth=1 --no-tags https://github.com/CovexStudio/Covex.git "$site"
+  git -C Covex-Wallet fetch --depth=1 --no-tags https://github.com/CovexStudio/Covex-Wallet.git "$wallet"
+  git -C Covex checkout --detach "$site"
+  git -C Covex-Wallet checkout --detach "$wallet"
+  cd Covex/frontend
+  node scripts/check-wallet-parity.mjs --candidate
+)
+```
+
+### Test a candidate
+
+For a new review, use a fresh pair at the proposed revisions. From `Covex/frontend`, compare the tracked files and install the pinned dependencies.
+
+```sh
+node scripts/check-wallet-parity.mjs --candidate && npm ci
+```
+
+Once setup succeeds, run the tests and preview builds with synthetic data, external network access blocked and no personal wallet attached.
+
+```sh
+npm test -- --maxWorkers=1 src/wallet/
 npm run build:webwallet -- --preview
 npm run build:extension
 ```
@@ -131,15 +160,15 @@ The local hosted preview is in `Covex/wallet/web/dist/`. The extension is in `Co
 
 ### Compare the built wallets
 
-From `Covex/frontend`, run the extended check on two separate `main` checkouts with the same pinned dependencies. It builds each checkout from its own tracked wallet sources and shared helpers in temporary directories, leaving both checkouts’ `dist` folders untouched.
+From the same `Covex/frontend` directory, build each checkout from its own tracked wallet sources and shared helpers in temporary directories. This leaves both checkouts’ `dist` folders untouched.
 
 ```sh
-node scripts/check-wallet-parity.mjs --build
+node scripts/check-wallet-parity.mjs --candidate --build
 ```
 
 The check compares the hosted app, Chrome extension and Firefox Android extension byte for byte. It prints each JavaScript file’s SHA-256 and one digest per output directory. Each directory digest covers a sorted list of `sha256  relative/path` lines with LF endings. It does not cover ZIP headers or store signatures.
 
-The comparison uses `SOURCE_DATE_EPOCH=0` unless you supply a different Unix timestamp in seconds. It builds the hosted wallet with `--preview` from temporary copies without Git metadata. A matching digest verifies those builds only. For a release, the [identity check](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/generate-release.mjs) requires both clean checkouts and their exact revisions in `COVEX_COMMIT_SHA` and `COVEX_WALLET_COMMIT_SHA`.
+The comparison uses `SOURCE_DATE_EPOCH=0` unless you supply a different Unix timestamp in seconds. It builds the hosted wallet with `--preview` from temporary copies without Git metadata. A matching digest verifies those builds only. For a release, use `frontend/scripts/generate-release.mjs` from the selected Covex revision. Its identity check requires both clean checkouts and the full revisions in `COVEX_COMMIT_SHA` and `COVEX_WALLET_COMMIT_SHA`.
 
 ## Source changes
 
@@ -152,18 +181,18 @@ The comparison uses `SOURCE_DATE_EPOCH=0` unless you supply a different Unix tim
 
 ## Release verification
 
-Compare the [hosted wallet metadata](https://wallet.covex.studio/build-info.json) and the [site metadata](https://covex.studio/build-info.json) against the release you trust. Both records should show `release: true`, `dirty: false` and the same protocol version.
+Build and verify the site and hosted wallet together from one approved pair of clean revisions. Compare the [hosted wallet metadata](https://wallet.covex.studio/build-info.json) and the [site metadata](https://covex.studio/build-info.json) against that release record. Both must show `release: true`, `dirty: false` and identical values for `commit`, `wallet_commit` and `protocol_version`.
 
 | Field | What to compare |
 | --- | --- |
 | `commit` | Full revision of the Covex site repository |
 | `wallet_commit` | Full revision of Covex-Wallet |
 | `protocol_version` | The site and wallet must agree |
-| `shell_hash` | On the hosted wallet, match the version in the loaded `app.js` and `style.css` URLs |
+| `shell_hash` | Match the hosted wallet's asset versions in the loaded `app.js`, `style.css` and active `sw.js` URLs |
 
 If any value differs, stop before approving a request. A cached tab can still be running an earlier build.
 
-With Playwright browsers installed, run the [isolated approval check](https://github.com/CovexStudio/Covex/blob/main/frontend/scripts/check-wallet-review.mjs) from `Covex/frontend`.
+With the preview built and Playwright browsers installed, run the isolated approval check from the same `Covex/frontend` checkout.
 
 ```sh
 node scripts/check-wallet-review.mjs chromium firefox webkit
