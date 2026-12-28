@@ -5,7 +5,7 @@
 
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
-import { matchesIndexedSpend, pendingChain } from '../core/pendingChain.js';
+import { matchesIndexedSpend, pendingChain, reservationBlocked } from '../core/pendingChain.js';
 import { explorerTxUrl } from '../core/explorer.js';
 import { broadcastTransaction, transactionIdFor } from '../core/broadcast.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
@@ -490,23 +490,29 @@ export function createHostedSendJournal(cfg = {}) {
         }
         await recordOutcome(operation, 'accepted');
         return operation.txid;
-      } catch (error) {
+      } catch (failure) {
+        // A local conflict can report uncertainty for a different payment.
+        // Only the reservation guard can prove that this ID never reached transport.
+        const error = reservationBlocked(failure, operation.txid)
+          ? Object.assign(new Error(`This payment was not submitted. ${failure.message}`), { beforeDispatch: true })
+          : failure;
         if (error?.outcomeUnknown || (!error?.nodeVerdict && !error?.beforeDispatch)) {
           await recordOutcome(operation, 'unknown', error);
           throw unknownOutcome(operation, safeError(error));
         }
-        // A brand-new operation reached the node once and received a definitive rejection.
-        // It is safe to allow another reviewed attempt only if that result can be persisted.
+        // Persist a local refusal or definitive rejection before releasing the review.
         operations.delete(operation.id);
         try {
           persist();
         } catch (persistError) {
           operation.state = 'unknown';
           operation.updatedAt = now();
-          operation.error = `The node rejected this transaction, but the wallet could not safely record that result: ${safeError(persistError)}`;
+          const result = error.beforeDispatch ? 'Submission stopped locally' : 'The node rejected this transaction';
+          const detail = `${result}, but the wallet could not safely record that result`;
+          operation.error = `${detail}: ${safeError(persistError)}`;
           operations.set(operation.id, operation);
           reportChange();
-          throw unknownOutcome(operation, 'The node rejected this transaction, but the wallet could not safely record that result.');
+          throw unknownOutcome(operation, `${detail}.`);
         }
         reportChange();
         throw error;

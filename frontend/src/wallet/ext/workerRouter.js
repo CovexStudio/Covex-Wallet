@@ -37,7 +37,7 @@ import {
 import { sha256 } from '@noble/hashes/sha256';
 import { bytesToHex } from '@noble/hashes/utils';
 import { assertRecentSpend } from '../core/index.js';
-import { matchesIndexedSpend, pendingChain } from '../core/pendingChain.js';
+import { matchesIndexedSpend, pendingChain, reservationBlocked } from '../core/pendingChain.js';
 import { broadcastTransaction, transactionIdFor } from '../core/broadcast.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
 import { messageOptions, messageBytes, isPlainMessage, assertMessageSignable } from '../core/signMessage.js';
@@ -763,12 +763,12 @@ export function createWorkerRouter({
     } catch (persistError) {
       reportPersistenceError(persistError);
       if (state === 'rejected') {
-        // A definitive node rejection is safe to expose only after the durable broadcasting
-        // record has been replaced. A stale record must keep blocking replacements.
+        // The durable broadcasting record must be replaced even for a local refusal.
+        const result = error?.beforeDispatch ? 'Submission stopped locally' : 'The node rejected this transaction';
         throw persistenceOutcomeError(
           operation,
           'unknown',
-          `The node rejected this transaction, but the wallet could not safely record that result: ${String(persistError?.message || persistError)}`,
+          `${result}, but the wallet could not safely record that result: ${String(persistError?.message || persistError)}`,
         );
       }
       // ACCEPTED remains an exact known receipt. UNKNOWN already blocks a replacement. In both
@@ -812,7 +812,12 @@ export function createWorkerRouter({
       }
       await finishSendOperation(operation, 'accepted');
       return operation.txid;
-    } catch (error) {
+    } catch (failure) {
+      // A local conflict can report uncertainty for a different payment.
+      // Only the reservation guard can prove that this ID never reached transport.
+      const error = reservationBlocked(failure, operation.txid)
+        ? Object.assign(new Error(`This payment was not submitted. ${failure.message}`), { beforeDispatch: true })
+        : failure;
       if (error?.outcomeUnknown || !(error?.nodeVerdict === true || error?.beforeDispatch === true)) {
         await finishSendOperation(operation, 'unknown', error);
         throw operationError(operation, error.message);

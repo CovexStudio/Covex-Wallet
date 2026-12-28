@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transactionIdFor } from '../../core/broadcast.js';
+import { createPendingChain } from '../../core/pendingChain.js';
 import { entropyMnemonic } from '../../core/derivation.js';
 import { createSessionKeyring } from '../../ext/sessionKeyring.js';
 import {
@@ -95,6 +96,43 @@ function restoredOperation(state = 'broadcasting') {
 }
 
 describe('hosted send journal money boundary', () => {
+  it.each([
+    'different ID', 'same ID', 'copied error', 'unrelated attempt', 'failed write',
+  ])('reservation conflict with %s preserves the prior guard across review', async (scenario) => {
+    const storage = memoryLocalStorage();
+    if (scenario === 'failed write') storage.failWrite(3); // signed, broadcasting, local refusal
+    const chain = createPendingChain();
+    const prior = scenario === 'same ID' ? TXID : 'aa'.repeat(32);
+    const attempted = scenario === 'unrelated attempt' ? 'cc'.repeat(32) : TXID;
+    // The first receipt has been cleared. Its spent coin is still in a stale balance.
+    chain.accepted(prior, REST_TX.transaction);
+    const transport = vi.fn();
+    const broadcast = async body => {
+      try {
+        return await chain.submit(attempted, body.transaction, transport);
+      } catch (error) {
+        if (scenario === 'copied error') throw Object.assign(new Error(error.message), error);
+        throw error;
+      }
+    };
+    const open = () => createHostedSendJournal({
+      storage, lockManager: storage.lockManager, broadcast, newId: () => 'second-review',
+    });
+    const attempt = open().submit({ intent: INTENT, restTransaction: REST_TX });
+    if (scenario === 'different ID') {
+      await expect(attempt).rejects.toMatchObject({ beforeDispatch: true, message: expect.stringMatching(/not submitted/i) });
+      expect(open().list()).toEqual([]);
+    } else {
+      await expect(attempt).rejects.toMatchObject({ outcomeUnknown: true, txid: TXID });
+      if (scenario === 'failed write') await expect(attempt).rejects.toThrow(/stopped locally/i);
+      const reopened = open();
+      expect(reopened.list()).toMatchObject([{ state: 'unknown', txid: TXID }]);
+      await expect(reopened.dismiss('second-review')).rejects.toThrow(/unresolved payment/i);
+    }
+    expect(transport).not.toHaveBeenCalled();
+    expect(() => chain.assertAvailable(REST_TX.transaction.inputs)).toThrow(prior);
+  });
+
   it('binds the signed transaction to its ID and persists only public input references before network I/O', async () => {
     const storage = memoryLocalStorage();
     const observed = [];

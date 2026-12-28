@@ -10,6 +10,7 @@ import { createSessionKeyring } from '../sessionKeyring.js';
 import { PAGE_MESSAGES, POPUP_MESSAGES, makeRequest } from '../messages.js';
 import { entropyMnemonic } from '../../core/derivation.js';
 import { transactionIdFor } from '../../core/broadcast.js';
+import { createPendingChain } from '../../core/pendingChain.js';
 import {
   approvalStoreEnvelope,
   APPROVAL_CONNECT_DECISION_TIMEOUT_MS,
@@ -1943,6 +1944,61 @@ async function reviewedSend(router, params = SEND_PARAMS, approvalId = null) {
 }
 
 describe('exact one-use popup payment review', () => {
+  it.each([
+    'different ID', 'same ID', 'copied error', 'unrelated attempt', 'failed write',
+  ])('reservation conflict with %s protects the correct operation on restart', async (scenario) => {
+    const chain = createPendingChain();
+    const txid = 'bb'.repeat(32);
+    const prior = scenario === 'same ID' ? txid : 'aa'.repeat(32);
+    const attempted = scenario === 'unrelated attempt' ? 'cc'.repeat(32) : txid;
+    const inputs = SEND_PARAMS.utxos.map(coin => ({ previousOutpoint: { transactionId: coin.txid, index: coin.index } }));
+    const transaction = { inputs, outputs: [] };
+    chain.accepted(prior, transaction);
+    const approvalStore = scenario === 'failed write'
+      ? oneShotFaultApprovalStore(snapshot => snapshot.sendOperations.some(op => op.state === 'rejected'))
+      : memApprovalStore();
+    const transport = vi.fn();
+    const open = () => createWorkerRouter({
+      runtimeId: RUNTIME, approvalStore,
+      keyring: {
+        locked: () => false,
+        withCurrentWallet: callback => callback(),
+        receiveAddress: () => ({ signingAddress: ADDR }),
+        buildSend: () => ({ preview: { binding: 'review', inputs } }),
+        confirmSend: () => ({ restTransaction: { transaction } }),
+      },
+      computeTransactionId: () => txid,
+      broadcastSignedTransaction: async body => {
+        try {
+          return await chain.submit(attempted, body.transaction, transport);
+        } catch (error) {
+          if (scenario === 'copied error') throw Object.assign(new Error(error.message), error);
+          throw error;
+        }
+      },
+    });
+    const router = open();
+    const attempt = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(router), 'stale-input'), POPUP);
+    const refused = scenario === 'different ID';
+    expect(attempt.ok).toBe(false);
+    if (refused) {
+      expect(attempt.error).toMatch(/not submitted/i);
+      expect(attempt.outcomeUnknown).toBeFalsy();
+    } else {
+      expect(attempt).toMatchObject({ outcomeUnknown: true, txid });
+      if (scenario === 'failed write') expect(attempt.error).toMatch(/stopped locally/i);
+    }
+    const reopened = open();
+    await reopened.ready();
+    expect(reopened._sendOperations()).toMatchObject([{ txid, state: refused ? 'rejected' : 'unknown' }]);
+    const { id } = reopened._sendOperations()[0];
+    const dismissed = await reopened.route(makeRequest(POPUP_MESSAGES.DISMISS_SEND_OPERATION, { id }, 'dismiss-review'), POPUP);
+    expect(dismissed.ok).toBe(refused);
+    expect(approvalStore.value().sendOperations).toHaveLength(refused ? 0 : 1);
+    expect(transport).not.toHaveBeenCalled();
+    expect(() => chain.assertAvailable(inputs)).toThrow(prior);
+  });
+
   it('reserves the selected subset and leaves unselected coins available', async () => {
     const {router,broadcastSignedTransaction} = await fixture();
     const params = {...SEND_PARAMS,utxos:[...SEND_PARAMS.utxos,
