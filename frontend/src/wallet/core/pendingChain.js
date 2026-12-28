@@ -76,6 +76,14 @@ function spentBy(tx) {
   return keys;
 }
 
+// A rejected reservation for B can carry an unknown verdict for A. Keep
+// A guarded, but let the caller discard a provisional output of B. Only
+// a local rejection can establish this, never a field from a relay.
+const conflicts = new WeakMap();
+export function reservationBlocked(error, attemptedId) {
+  return typeof attemptedId === 'string' && conflicts.get(error) === attemptedId;
+}
+
 // This marker is only for local failures before the first network write.
 // Once dispatch begins the adapter must instead report an explicit verdict.
 export function beforeDispatchError(error) {
@@ -335,7 +343,7 @@ export function createPendingChain({
     return {keys,uncertain};
   }
 
-  function ensureFree(spent, replayId, owner, intent) {
+  function ensureFree(spent, replayId, owner, intent, attemptedId) {
     const {keys:taken,uncertain} = spentKeys(replayId, owner, intent);
     for (const key of spent) {
       const prior = taken.get(key);
@@ -345,6 +353,9 @@ export function createPendingChain({
           ? 'This coin is already in use. Check transaction ' + prior.id + ' before signing again.'
           : 'This coin is already in use. Check the original wallet before signing again.');
         if (visible) err.txid = prior.id;
+        if (attemptedId && prior.id !== attemptedId && !uncertain.has(attemptedId)) {
+          conflicts.set(err, attemptedId);
+        }
         err.outcomeUnknown = true;
         throw err;
       }
@@ -356,7 +367,7 @@ export function createPendingChain({
   }
 
   function reserve(id, spent, owner, intent) {
-    ensureFree(spent,undefined,owner,intent);
+    ensureFree(spent,undefined,owner,intent,id);
     const row = {spent, outputs:[], createdAt:now(), until:null, owner, intent};
     save(id, row);
     inflight.add(id);

@@ -367,6 +367,7 @@ function definiteRejection(text, record) {
 }
 
 async function relay(restTransaction, localTxid, opts, doFetch, url, timeoutMs) {
+  opts.beforeDispatch?.();
   if (opts.signal?.aborted) throw Object.assign(abortError('Submission cancelled.'), {beforeDispatch:true});
   let res;
   let bodyText;

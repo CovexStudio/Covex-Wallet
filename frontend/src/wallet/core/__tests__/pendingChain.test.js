@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { encodeKaspaAddress } from '../../../lib/multiparty/kaspaAddress.js';
-import { consistentSubmission, createPendingChain, matchesIndexedSpend, OUTPOINT_JOURNAL } from '../pendingChain.js';
+import { consistentSubmission, reservationBlocked, createPendingChain, matchesIndexedSpend, OUTPOINT_JOURNAL } from '../pendingChain.js';
 
 const id = n => String(n).padStart(64, '0');
 const coin = n => ({ txid: id(n), index: 0, scriptHex: '51', amountSompi: '40000000' });
@@ -10,6 +10,23 @@ const spend = n => ({
 });
 
 describe('Outpoint ownership and unconfirmed chains', () => {
+  it('distinguishes a different submission rejected locally even for another account',async()=>{
+    const chain=createPendingChain();
+    const account=encodeKaspaAddress(new Uint8Array(32).fill(42));
+    const failed=async()=>{throw Error('Connection interrupted');};
+    await expect(chain.submit(id(1),spend(7),failed,account)).rejects.toMatchObject({outcomeUnknown:true});
+    const send=vi.fn();
+    const conflict=await chain.submit(id(2),spend(7),send).catch(error=>error);
+    expect(conflict.txid).toBeUndefined();
+    expect(reservationBlocked(conflict,id(2))).toBe(true);
+    expect(reservationBlocked(conflict,id(1))).toBe(false);
+    expect(reservationBlocked({...conflict},id(2))).toBe(false);
+    const replay=await chain.submit(id(1),spend(7),send,account).catch(error=>error);
+    expect(reservationBlocked(replay,id(1))).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+    expect(chain.unresolved(account).map(row=>row.id)).toEqual([id(1)]);
+  });
+
   it('can spend accepted parent and child without showing either as confirmed', async () => {
     const chain = createPendingChain();
     const send = vi.fn(async () => true);
