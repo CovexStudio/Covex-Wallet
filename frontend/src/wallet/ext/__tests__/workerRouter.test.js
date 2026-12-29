@@ -10,6 +10,7 @@ import { createSessionKeyring } from '../sessionKeyring.js';
 import { PAGE_MESSAGES, POPUP_MESSAGES, makeRequest } from '../messages.js';
 import { entropyMnemonic } from '../../core/derivation.js';
 import { transactionIdFor } from '../../core/broadcast.js';
+import { createPendingChain } from '../../core/pendingChain.js';
 import {
   approvalStoreEnvelope,
   APPROVAL_CONNECT_DECISION_TIMEOUT_MS,
@@ -27,7 +28,7 @@ const SEND_PARAMS = {
   utxos: [{ txid: '11'.repeat(32), index: 0, amountSompi: '500000000' }],
   toAddress: RECIPIENT,
   amountSompi: '100000000',
-  feeSompi: '10000',
+  feeSompi: '300000',
 };
 
 const POPUP = { id: RUNTIME, origin: `chrome-extension://${RUNTIME}` }; // action popup
@@ -54,6 +55,9 @@ function sharedLockManager() {
     },
   };
 }
+
+// Raw fixtures exercise legacy validation before migration to public receipts.
+const legacyEnvelope = (items, sendOperations) => ({ ...approvalStoreEnvelope(items), sendOperations });
 
 function memApprovalStore(seed) {
   let value = seed;
@@ -237,7 +241,7 @@ describe('the consent flow', () => {
     expect(item.payload).toEqual({ toAddress: RECIPIENT, sompi: SEND_PARAMS.amountSompi });
     const confirmed = await router.route(makeRequest(
       POPUP_MESSAGES.CONFIRM_PENDING_SEND,
-      { id: item.id, params: SEND_PARAMS },
+      { id: item.id, params: await reviewedSend(router,SEND_PARAMS,item.id) },
       15,
     ), POPUP);
     expect(confirmed).toMatchObject({ ok: true, result: { state: 'accepted' } });
@@ -263,15 +267,15 @@ describe('the consent flow', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     const id = router.pendingList()[0].id;
     const confirmed = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_PENDING_SEND, {
-      id, params: SEND_PARAMS,
+      id, params: await reviewedSend(router,SEND_PARAMS,id),
     }, 'confirm-durable'), POPUP);
     const txid = confirmed.result.txid;
     expect(snapshotAtBroadcast.sendOperations).toEqual([
       expect.objectContaining({ state: 'broadcasting', txid }),
     ]);
-    expect(snapshotAtBroadcast.sendOperations[0].restTransaction.transaction.inputs[0].signatureScript)
+    expect(broadcaster.mock.calls[0][0].transaction.inputs[0].signatureScript)
       .toMatch(/^41[0-9a-f]{128}01$/);
-    expect(JSON.stringify(snapshotAtBroadcast)).not.toMatch(/privateKey|mnemonic|seed/i);
+    expect(JSON.stringify(snapshotAtBroadcast)).not.toMatch(/restTransaction|signatureScript|privateKey|mnemonic|seed/i);
     await expect(request).resolves.toMatchObject({ ok: true, result: txid });
 
     const retry = await router.route(makeRequest(PAGE_MESSAGES.SEND_KASPA, {
@@ -315,7 +319,7 @@ describe('the consent flow', () => {
     await new Promise((resolve) => setTimeout(resolve, 10));
     const id = router.pendingList()[0].id;
     const confirmation = router.route(makeRequest(POPUP_MESSAGES.CONFIRM_PENDING_SEND, {
-      id, params: SEND_PARAMS,
+      id, params: await reviewedSend(router,SEND_PARAMS,id),
     }, 'confirm-before-cancel'), POPUP);
     await vi.waitFor(() => expect(router._sendOperations()[0]?.state).toBe('broadcasting'));
     expect(router._pendingSize()).toBe(0);
@@ -335,7 +339,7 @@ describe('the consent flow', () => {
     expect(broadcaster).toHaveBeenCalledTimes(1);
   });
 
-  it('recovers a persisted in-flight send after restart and replays only the exact signed transaction', async () => {
+  it('recovers an in-flight legacy payment as unknown and strips the signed body without replay', async () => {
     let clock = 50_000;
     const keyring = createSessionKeyring(memStorage(), { kdfParams: FAST });
     await keyring.importMnemonic(MNEMONIC, PASS);
@@ -351,12 +355,8 @@ describe('the consent flow', () => {
       createdAt, updatedAt: createdAt, expiresAt: createdAt + SEND_OPERATION_RETENTION_MS,
       error: null,
     };
-    const approvalStore = memApprovalStore(approvalStoreEnvelope([], [operation]));
-    let releaseBroadcast;
-    const broadcaster = vi.fn((body) => new Promise((resolve) => {
-      expect(transactionIdFor(body)).toBe(txid);
-      releaseBroadcast = () => resolve(txid);
-    }));
+    const approvalStore = memApprovalStore(legacyEnvelope([], [operation]));
+    const broadcaster = vi.fn();
     const router = createWorkerRouter({
       keyring, runtimeId: RUNTIME, approvalStore, now: () => clock,
       broadcastSignedTransaction: broadcaster,
@@ -365,16 +365,15 @@ describe('the consent flow', () => {
     const retryPromise = router.route(makeRequest(PAGE_MESSAGES.SEND_KASPA, {
       toAddress: RECIPIENT, sompi: SEND_PARAMS.amountSompi,
     }, 'retry-after-restart'), PAGE);
-    await vi.waitFor(() => expect(broadcaster).toHaveBeenCalledTimes(1));
-    releaseBroadcast();
     const retry = await retryPromise;
-    expect(retry).toMatchObject({ ok: true, result: txid });
-    expect(broadcaster).toHaveBeenCalledTimes(1);
+    expect(retry).toMatchObject({ ok: false, outcomeUnknown: true, txid });
+    expect(broadcaster).not.toHaveBeenCalled();
     expect(router._pendingSize()).toBe(0);
-    expect(router._sendOperations()[0]).toMatchObject({ state: 'accepted', txid });
+    expect(router._sendOperations()[0]).toMatchObject({ state: 'unknown', txid });
+    expect(JSON.stringify(approvalStore.value())).not.toMatch(/restTransaction|signatureScript/);
   });
 
-  it('keeps a recovered attempted send UNKNOWN when replay is rejected and blocks a fresh payment', async () => {
+  it('keeps a recovered attempted send UNKNOWN across address case and blocks a fresh payment', async () => {
     const clock = 75_000;
     const keyring = createSessionKeyring(memStorage(), { kdfParams: FAST });
     await keyring.importMnemonic(MNEMONIC, PASS);
@@ -389,7 +388,7 @@ describe('the consent flow', () => {
       createdAt: clock, updatedAt: clock, expiresAt: clock + SEND_OPERATION_RETENTION_MS,
       error: null,
     };
-    const approvalStore = memApprovalStore(approvalStoreEnvelope([], [operation]));
+    const approvalStore = memApprovalStore(legacyEnvelope([], [operation]));
     const broadcaster = vi.fn(async () => { throw new Error('HTTP 400: already known'); });
     const router = createWorkerRouter({
       keyring, runtimeId: RUNTIME, approvalStore, now: () => clock,
@@ -401,7 +400,7 @@ describe('the consent flow', () => {
     }, 'must-not-resign'), PAGE);
     expect(retry.ok).toBe(false);
     expect(retry.error).toMatch(new RegExp(`UNKNOWN.*${txid}.*explorer`, 'i'));
-    expect(broadcaster).toHaveBeenCalledTimes(1);
+    expect(broadcaster).not.toHaveBeenCalled();
     expect(router._pendingSize()).toBe(0);
     expect(router._sendOperations()[0]).toMatchObject({ state: 'unknown', txid });
   });
@@ -443,7 +442,7 @@ describe('the consent flow', () => {
       version: 0,
       inputs: [{ transactionId: '11'.repeat(32), index: 0, sequence: '0', sigOpCount: 1,
         utxo: { amount: '100000000', scriptPublicKey: `000020${'22'.repeat(32)}ac` } }],
-      outputs: [{ value: '99990000', scriptPublicKey: `000020${'33'.repeat(32)}ac` }],
+      outputs: [{ value: '99700000', scriptPublicKey: `000020${'33'.repeat(32)}ac` }],
       lockTime: '0', gas: '0', payload: '',
     });
     const request = router.route(makeRequest(PAGE_MESSAGES.SIGN_PSKT, {
@@ -453,8 +452,20 @@ describe('the consent flow', () => {
     const id = router.pendingList()[0].id;
     const preview = await router.route(makeRequest(POPUP_MESSAGES.PREVIEW_PSKT, { id }, 46), POPUP);
     expect(preview.ok).toBe(true);
-    expect(preview.result.summary.feeSompi).toBe('10000');
+    expect(preview.result.summary.feeSompi).toBe('300000');
     expect(preview.result.summary.outputs[0].scriptHex).toBe(`20${'33'.repeat(32)}ac`);
+    // A worker-side update to a field not committed by the signature must
+    // also expire the review. Exercise the real popup digest comparison.
+    const queued = router.pendingList()[0].payload;
+    const drift = JSON.parse(txJsonString);
+    drift.inputs[0].signatureScript = '51'.repeat(67);
+    queued.txJsonString = JSON.stringify(drift);
+    const changed = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_PSKT, {
+      id, expectedDigests: preview.result.digests,
+    }, 52), POPUP);
+    expect(changed.ok).toBe(false);
+    expect(changed.error).toMatch(/review|preview/i);
+    queued.txJsonString = txJsonString;
     const forged = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_PSKT, { id, expectedDigests: [] }, 47), POPUP);
     expect(forged.ok).toBe(false);
     expect(forged.error).toMatch(/changed since the preview/);
@@ -704,7 +715,7 @@ describe('the consent flow', () => {
     });
     const valid = operation('valid-send', transactionIdFor(restTransaction));
     const invalid = operation('corrupt-send', 'ff'.repeat(32));
-    const corrupted = approvalStoreEnvelope([], [valid, invalid]);
+    const corrupted = legacyEnvelope([], [valid, invalid]);
     const approvalStore = memApprovalStore(corrupted);
     const broadcaster = vi.fn();
     const router = createWorkerRouter({
@@ -755,7 +766,7 @@ describe('the consent flow', () => {
     const secondIntent = duplicate === 'intent'
       ? firstIntent
       : { toAddress: ADDR, sompi: '90000000' };
-    const corrupted = approvalStoreEnvelope([], [
+    const corrupted = legacyEnvelope([], [
       operation('active-one', firstIntent, firstBody),
       operation('active-two', secondIntent, secondBody),
     ]);
@@ -801,7 +812,7 @@ describe('the consent flow', () => {
       expiresAt: null,
       error: null,
     });
-    const corrupted = approvalStoreEnvelope([], [
+    const corrupted = legacyEnvelope([], [
       operation('active-a', { toAddress: RECIPIENT, sompi: SEND_PARAMS.amountSompi }, firstBody),
       operation('active-ab', { toAddress: ADDR, sompi: '90000000' }, secondBody),
     ]);
@@ -1195,7 +1206,7 @@ describe('durable per-origin disconnect', () => {
     const state = await router.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'payment-state'), POPUP);
     const confirming = router.route(makeRequest(
       POPUP_MESSAGES.CONFIRM_PENDING_SEND,
-      { id: state.result.pending[0].id, params: SEND_PARAMS },
+      { id: state.result.pending[0].id, params: await reviewedSend(router,SEND_PARAMS,state.result.pending[0].id) },
       'payment-confirm',
     ), POPUP);
     await vi.waitFor(() => expect(broadcastStarted).toHaveBeenCalledTimes(1));
@@ -1355,7 +1366,7 @@ describe('popup flows ride the same router', () => {
     const { router } = await fixture({
       routerOptions: { approvalStore, broadcastSignedTransaction: broadcaster },
     });
-    const first = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'own-send-1'), POPUP);
+    const first = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(router), 'own-send-1'), POPUP);
     const second = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'own-send-2'), POPUP);
     expect(first).toMatchObject({ ok: true, result: { state: 'accepted', txid: expect.any(String) } });
     expect(second.ok).toBe(false);
@@ -1367,7 +1378,7 @@ describe('popup flows ride the same router', () => {
     });
   });
 
-  it('reports UNKNOWN before POST when the broadcasting marker fails and exact recovery submits later', async () => {
+  it('retains an interrupted record when the broadcasting marker fails without a later POST', async () => {
     const walletStorage = memStorage();
     const keyring = createSessionKeyring(walletStorage, { kdfParams: FAST });
     await keyring.importMnemonic(MNEMONIC, PASS);
@@ -1391,7 +1402,7 @@ describe('popup flows ride the same router', () => {
     const approvalId = first.pendingList()[0].id;
     const confirmation = await first.route(makeRequest(
       POPUP_MESSAGES.CONFIRM_PENDING_SEND,
-      { id: approvalId, params: SEND_PARAMS },
+      { id: approvalId, params: await reviewedSend(first,SEND_PARAMS,approvalId) },
       'broadcast-marker-popup',
     ), POPUP);
 
@@ -1419,9 +1430,8 @@ describe('popup flows ride the same router', () => {
       broadcastSignedTransaction: recoveryBroadcaster,
     });
     await restarted.ready();
-    await vi.waitFor(() => expect(recoveryBroadcaster).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(approvalStore.value().sendOperations[0])
-      .toMatchObject({ state: 'accepted', txid: confirmation.txid }));
+    expect(recoveryBroadcaster).not.toHaveBeenCalled();
+    expect(approvalStore.value().sendOperations[0]).toMatchObject({ state: 'interrupted', txid: confirmation.txid });
   });
 
   it('reports UNKNOWN when the signed write commits and then rejects', async () => {
@@ -1434,7 +1444,7 @@ describe('popup flows ride the same router', () => {
     });
 
     const attempted = await router.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'signed-commit-then-error'),
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(router), 'signed-commit-then-error'),
       POPUP,
     );
     expect(attempted).toMatchObject({
@@ -1444,7 +1454,7 @@ describe('popup flows ride the same router', () => {
     });
     expect(broadcaster).not.toHaveBeenCalled();
     expect(router._sendOperations()).toEqual([
-      expect.objectContaining({ state: 'signed', txid: attempted.txid }),
+      expect.objectContaining({ state: 'interrupted', txid: attempted.txid }),
     ]);
     expect(approvalStore.value().sendOperations).toEqual([
       expect.objectContaining({ state: 'signed', txid: attempted.txid }),
@@ -1458,7 +1468,7 @@ describe('popup flows ride the same router', () => {
     const approvalStore = oneShotFaultApprovalStore((snapshot) => (
       snapshot.sendOperations.some((operation) => operation.state === 'rejected')
     ));
-    const rejectedBroadcaster = vi.fn(async () => { throw new Error('node rejected transaction'); });
+    const rejectedBroadcaster = vi.fn(async () => { throw Object.assign(new Error('node rejected transaction'), { nodeVerdict: true }); });
     const first = createWorkerRouter({
       keyring,
       runtimeId: RUNTIME,
@@ -1466,7 +1476,7 @@ describe('popup flows ride the same router', () => {
       broadcastSignedTransaction: rejectedBroadcaster,
     });
     const attempted = await first.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'rejected-persist-failure'),
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(first), 'rejected-persist-failure'),
       POPUP,
     );
 
@@ -1488,9 +1498,8 @@ describe('popup flows ride the same router', () => {
       broadcastSignedTransaction: recoveryBroadcaster,
     });
     await restarted.ready();
-    await vi.waitFor(() => expect(recoveryBroadcaster).toHaveBeenCalledTimes(1));
-    await vi.waitFor(() => expect(approvalStore.value().sendOperations[0])
-      .toMatchObject({ state: 'accepted', txid: attempted.txid }));
+    expect(recoveryBroadcaster).not.toHaveBeenCalled();
+    expect(approvalStore.value().sendOperations[0]).toMatchObject({ state: 'unknown', txid: attempted.txid });
   });
 
   it('restores a delayed definitive rejection from its settlement timestamp', async () => {
@@ -1501,7 +1510,7 @@ describe('popup flows ride the same router', () => {
     await keyring.importMnemonic(MNEMONIC, PASS);
     const firstBroadcaster = vi.fn(async () => {
       clock += 2 * 24 * 60 * 60 * 1000;
-      throw new Error('node definitively rejected transaction');
+      throw Object.assign(new Error('node definitively rejected transaction'), { nodeVerdict: true });
     });
     const first = createWorkerRouter({
       keyring,
@@ -1512,7 +1521,7 @@ describe('popup flows ride the same router', () => {
     });
 
     const attempted = await first.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'delayed-rejection'),
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(first), 'delayed-rejection'),
       POPUP,
     );
     expect(attempted).toMatchObject({
@@ -1536,6 +1545,9 @@ describe('popup flows ride the same router', () => {
       broadcastSignedTransaction: restartBroadcaster,
       now: () => clock,
     });
+    const hidden = await restarted.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'locked'), POPUP);
+    expect(hidden.result.walletOperations).toEqual([]);
+    await restartedKeyring.unlock(PASS);
     const state = await restarted.route(
       makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'delayed-rejection-restart'),
       POPUP,
@@ -1562,12 +1574,12 @@ describe('popup flows ride the same router', () => {
       broadcastSignedTransaction: firstBroadcaster,
     });
     const sent = await first.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'own-before-close'), POPUP,
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(first), 'own-before-close'), POPUP,
     );
     const txid = sent.result.txid;
 
     // A new router and keyring model a full mobile browser restart. The keyring is locked,
-    // but the public signed-transaction receipt remains visible and idempotent.
+    // so the public transaction ID is hidden until the originating account returns.
     const secondKeyring = createSessionKeyring(walletStorage, { kdfParams: FAST });
     const secondBroadcaster = vi.fn(async (transaction) => transactionIdFor(transaction));
     const second = createWorkerRouter({
@@ -1576,6 +1588,9 @@ describe('popup flows ride the same router', () => {
       approvalStore,
       broadcastSignedTransaction: secondBroadcaster,
     });
+    const hidden = await second.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'locked'), POPUP);
+    expect(hidden.result.walletOperations).toEqual([]);
+    await secondKeyring.unlock(PASS);
     const reopened = await second.route(
       makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'popup-reopened'), POPUP,
     );
@@ -1626,7 +1641,7 @@ describe('popup flows ride the same router', () => {
       now: () => clock,
     });
     const attempted = await first.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'unknown-before-close'), POPUP,
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(first), 'unknown-before-close'), POPUP,
     );
     expect(attempted.ok).toBe(false);
     const [{ txid }] = approvalStore.value().sendOperations;
@@ -1642,6 +1657,9 @@ describe('popup flows ride the same router', () => {
       broadcastSignedTransaction: secondBroadcaster,
       now: () => clock,
     });
+    const hidden = await second.route(makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'locked'), POPUP);
+    expect(hidden.result.walletOperations).toEqual([]);
+    await secondKeyring.unlock(PASS);
     const reopened = await second.route(
       makeRequest(POPUP_MESSAGES.GET_STATE, {}, 'unknown-reopened'), POPUP,
     );
@@ -1671,7 +1689,7 @@ describe('popup flows ride the same router', () => {
       routerOptions: { approvalStore, broadcastSignedTransaction: ambiguousBroadcaster },
     });
     const first = await router.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'input-owner-a'),
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(router), 'input-owner-a'),
       POPUP,
     );
     expect(first).toMatchObject({
@@ -1712,7 +1730,7 @@ describe('popup flows ride the same router', () => {
       },
     });
     const first = await router.route(
-      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, SEND_PARAMS, 'input-a'),
+      makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(router), 'input-a'),
       POPUP,
     );
     expect(first).toMatchObject({ ok: false, outcomeUnknown: true });
@@ -1819,4 +1837,273 @@ describe('audit W-06: extension connect window', () => {
   it('the signing window is still 120 seconds', () => {
     expect(APPROVAL_TIMEOUT_MS).toBe(120_000);
   });
+});
+
+describe('Interrupted payment lookup', () => {
+  it('prevents a silent repeat after the worker wakes and never stores spend authority', async () => {
+    const approvalStore = memApprovalStore();
+    const seen = [];
+    const submit = vi.fn(async tx => {
+      seen.push(approvalStore.value());
+      throw Object.assign(new Error('response lost'),{txid:transactionIdFor(tx), outcomeUnknown:true});
+    });
+    const {router} = await fixture({routerOptions:{approvalStore,broadcastSignedTransaction:submit}});
+    const first = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,await reviewedSend(router),'first'),POPUP);
+    expect(first).toMatchObject({ok:false,outcomeUnknown:true});
+    expect(seen).toHaveLength(1);
+    expect(JSON.stringify([...seen,approvalStore.value()])).not.toContain('signatureScript');
+    const before = approvalStore.value().sendOperations[0];
+    const lookup = vi.fn(async () => ({transaction_id:first.txid,is_accepted:true,
+      inputs:[{previous_outpoint_hash:'11'.repeat(32),previous_outpoint_index:0}]}));
+    lookup.mockResolvedValueOnce({transaction_id:first.txid,is_accepted:true,inputs:[]});
+    const {router:restart}=await fixture({routerOptions:{approvalStore,broadcastSignedTransaction:submit,lookupTransaction:lookup}});
+    await restart.ready();
+    expect(lookup).not.toHaveBeenCalled();
+    const again = await restart.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,
+      {...SEND_PARAMS,utxos:[{...SEND_PARAMS.utxos[0],index:5}]},'again'),POPUP);
+    expect(again).toMatchObject({ok:false,outcomeUnknown:true,txid:first.txid});
+    const msg = (type,id)=>makeRequest(type,{id:before.id},id);
+    expect((await restart.route(msg(POPUP_MESSAGES.DISMISS_SEND_OPERATION,'dismiss'),POPUP)).ok).toBe(false);
+    expect((await restart.route(msg(POPUP_MESSAGES.CHECK_SEND_OPERATION,'wrong caller'),PAGE)).ok).toBe(false);
+    expect(lookup).not.toHaveBeenCalled();
+    expect((await restart.route(msg(POPUP_MESSAGES.CHECK_SEND_OPERATION,'mismatch'),POPUP)).ok).toBe(false);
+    expect(approvalStore.value().sendOperations[0].state).toBe('unknown');
+    expect((await restart.route(msg(POPUP_MESSAGES.CHECK_SEND_OPERATION,'exact'),POPUP)).ok).toBe(true);
+    expect(approvalStore.value().sendOperations[0]).toMatchObject({state:'accepted',txid:first.txid});
+    expect(submit).toHaveBeenCalledOnce();
+    expect(lookup).toHaveBeenCalledTimes(2);
+  });
+
+  it('serializes competing approval clicks even when coin selection changes', async () => {
+    const approvalStore=memApprovalStore();
+    const {router,broadcastSignedTransaction} = await fixture({routerOptions:{approvalStore}});
+    const payments = await Promise.all([0,1].map(index => reviewedSend(router,
+      {...SEND_PARAMS,utxos:[{...SEND_PARAMS.utxos[0],index}]})));
+    const attempts = await Promise.all(payments.map((params,index) =>
+      router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,params,'race-'+index),POPUP)));
+    expect(attempts.filter(r=>r.ok)).toHaveLength(1);
+    expect(broadcastSignedTransaction).toHaveBeenCalledOnce();
+    expect(approvalStore.value().sendOperations).toHaveLength(1);
+  });
+});
+
+it('binds an extension approval to the original input slots and transaction before asynchronous checks', async () => {
+  const {router,keyring} = await fixture();
+  await keyring.approveConnection('https://dapp.example');
+  const payload = {txJsonString:'{"value":"10"}',options:{signInputs:[{index:0,sighashType:1}]}};
+  const original = structuredClone(payload);
+  const review = router.route(makeRequest(PAGE_MESSAGES.SIGN_PSKT,payload,'snapshot'), PAGE);
+  payload.txJsonString = '{"value":"11"}';
+  payload.options.signInputs[0].sighashType = 3;
+  await vi.waitFor(() => expect(router.pendingList()).toHaveLength(1));
+  const pending = router.pendingList()[0];
+  expect(pending.payload).toEqual(original);
+  await router.route(makeRequest(POPUP_MESSAGES.CANCEL_APPROVAL,{id:pending.id},'cancel'),POPUP);
+  expect((await review).ok).toBe(false);
+});
+
+it('keeps new receipts and recovery actions bound to the unlocked originating wallet', async () => {
+  const approvalStore = memApprovalStore();
+  const lookup = vi.fn();
+  const submit = vi.fn(async tx => {
+    throw Object.assign(new Error('response lost'),{txid:transactionIdFor(tx), outcomeUnknown:true});
+  });
+  const {router,keyring} = await fixture({routerOptions:{
+    approvalStore,broadcastSignedTransaction:submit,lookupTransaction:lookup,
+  }});
+  const read = async () => (await router.route(makeRequest(POPUP_MESSAGES.GET_STATE,{},'state'),POPUP)).result;
+  const first = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,await reviewedSend(router),'first'),POPUP);
+  const receipt = (await read()).walletOperations[0];
+  expect(receipt.txid).toBe(first.txid);
+  keyring.lock();
+  const locked = await read();
+  expect(locked.walletOperations).toEqual([]);
+  expect(locked.hasUnresolvedPayment).toBe(true);
+  expect(JSON.stringify(locked)).not.toContain(first.txid);
+  await keyring.unlock(PASS);
+  await keyring.replaceMnemonic(MNEMONIC_B,PASS,{confirm:true});
+  const second = await read();
+  expect(second.walletOperations).toEqual([]);
+  expect(JSON.stringify(second)).not.toContain(first.txid);
+  for (const type of [POPUP_MESSAGES.CHECK_SEND_OPERATION,POPUP_MESSAGES.DISMISS_SEND_OPERATION]) {
+    const response = await router.route(makeRequest(type,{id:receipt.id},'other'),POPUP);
+    expect(response.ok).toBe(false);
+    expect(JSON.stringify(response)).not.toContain(first.txid);
+  }
+  expect(lookup).not.toHaveBeenCalled();
+  await keyring.replaceMnemonic(MNEMONIC,PASS,{confirm:true});
+  expect((await read()).walletOperations).toMatchObject([{state:'unknown',txid:first.txid}]);
+  expect(submit).toHaveBeenCalledOnce();
+});
+
+async function reviewedSend(router, params = SEND_PARAMS, approvalId = null) {
+  const built = await router.route(makeRequest(POPUP_MESSAGES.BUILD_SEND,
+    {...params,approvalId},'build-review'),POPUP);
+  expect(built.ok).toBe(true);
+  return {...params,reviewId:built.result.reviewId,observedAt:built.result.reviewedAt};
+}
+
+describe('exact one-use popup payment review', () => {
+  it.each([
+    'different ID', 'same ID', 'copied error', 'unrelated attempt', 'failed write',
+  ])('reservation conflict with %s protects the correct operation on restart', async (scenario) => {
+    const chain = createPendingChain();
+    const txid = 'bb'.repeat(32);
+    const prior = scenario === 'same ID' ? txid : 'aa'.repeat(32);
+    const attempted = scenario === 'unrelated attempt' ? 'cc'.repeat(32) : txid;
+    const inputs = SEND_PARAMS.utxos.map(coin => ({ previousOutpoint: { transactionId: coin.txid, index: coin.index } }));
+    const transaction = { inputs, outputs: [] };
+    chain.accepted(prior, transaction);
+    const approvalStore = scenario === 'failed write'
+      ? oneShotFaultApprovalStore(snapshot => snapshot.sendOperations.some(op => op.state === 'rejected'))
+      : memApprovalStore();
+    const transport = vi.fn();
+    const open = () => createWorkerRouter({
+      runtimeId: RUNTIME, approvalStore,
+      keyring: {
+        locked: () => false,
+        withCurrentWallet: callback => callback(),
+        receiveAddress: () => ({ signingAddress: ADDR }),
+        buildSend: () => ({ preview: { binding: 'review', inputs } }),
+        confirmSend: () => ({ restTransaction: { transaction } }),
+      },
+      computeTransactionId: () => txid,
+      broadcastSignedTransaction: async body => {
+        try {
+          return await chain.submit(attempted, body.transaction, transport);
+        } catch (error) {
+          if (scenario === 'copied error') throw Object.assign(new Error(error.message), error);
+          throw error;
+        }
+      },
+    });
+    const router = open();
+    const attempt = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND, await reviewedSend(router), 'stale-input'), POPUP);
+    const refused = scenario === 'different ID';
+    expect(attempt.ok).toBe(false);
+    if (refused) {
+      expect(attempt.error).toMatch(/not submitted/i);
+      expect(attempt.outcomeUnknown).toBeFalsy();
+    } else {
+      expect(attempt).toMatchObject({ outcomeUnknown: true, txid });
+      if (scenario === 'failed write') expect(attempt.error).toMatch(/stopped locally/i);
+    }
+    const reopened = open();
+    await reopened.ready();
+    expect(reopened._sendOperations()).toMatchObject([{ txid, state: refused ? 'rejected' : 'unknown' }]);
+    const { id } = reopened._sendOperations()[0];
+    const dismissed = await reopened.route(makeRequest(POPUP_MESSAGES.DISMISS_SEND_OPERATION, { id }, 'dismiss-review'), POPUP);
+    expect(dismissed.ok).toBe(refused);
+    expect(approvalStore.value().sendOperations).toHaveLength(refused ? 0 : 1);
+    expect(transport).not.toHaveBeenCalled();
+    expect(() => chain.assertAvailable(inputs)).toThrow(prior);
+  });
+
+  it('reserves the selected subset and leaves unselected coins available', async () => {
+    const {router,broadcastSignedTransaction} = await fixture();
+    const params = {...SEND_PARAMS,utxos:[...SEND_PARAMS.utxos,
+      {txid:'22'.repeat(32),index:3,amountSompi:'42000000'}]};
+    const approved = await reviewedSend(router, params);
+    const result = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,approved,'selected'),POPUP);
+    expect(result.ok).toBe(true);
+    expect(router._sendOperations()[0].inputKey).toBe('11'.repeat(32)+':0');
+    expect(broadcastSignedTransaction).toHaveBeenCalledOnce();
+  });
+
+  it.each(['missing','changed','expired','clock','wrong request','old observation','missing observation','early observation','future observation'])('rejects %s review before signing', async mode => {
+    let time = 5000;
+    const {router,keyring,broadcastSignedTransaction} = await fixture({routerOptions:{now:()=>time}});
+    const sign = vi.spyOn(keyring,'confirmSend');
+    const params = await reviewedSend(router,SEND_PARAMS,mode === 'wrong request' ? 'different-site' : null);
+    if (mode === 'missing') delete params.reviewId;
+    if (mode === 'missing observation') delete params.observedAt;
+    if (mode === 'old observation') time += 10000;
+    if (mode === 'early observation') params.observedAt--;
+    if (mode === 'future observation') params.observedAt++;
+    if (mode === 'changed') params.amountSompi = '100000001';
+    if (mode === 'expired') time += APPROVAL_TIMEOUT_MS;
+    if (mode === 'clock') time--;
+    const result = await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,params,'verify'),POPUP);
+    expect(result.ok).toBe(false);
+    expect(sign).not.toHaveBeenCalled();
+    expect(broadcastSignedTransaction).not.toHaveBeenCalled();
+  });
+
+  it('consumes a review even after a definitive refusal', async () => {
+    const submit = vi.fn(async () => { throw Object.assign(new Error('Refused'),{nodeVerdict:true}); });
+    const {router,keyring} = await fixture({routerOptions:{broadcastSignedTransaction:submit}});
+    const params = await reviewedSend(router);
+    const sign = vi.spyOn(keyring,'confirmSend');
+    for (const id of ['one','two']) await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_SEND,params,id),POPUP);
+    expect(sign).toHaveBeenCalledOnce();
+    expect(submit).toHaveBeenCalledOnce();
+  });
+});
+
+describe('exact one-use popup covenant review', () => {
+  it.each(['missing','changed','expired','clock','wrong input','fee','sender changed'])(
+    'rejects %s claim review before invoking the signer', async mode => {
+      let time = 5000;
+      const {router,keyring,broadcastSignedTransaction} = await fixture({routerOptions:{now:()=>time}});
+      const sign = vi.spyOn(keyring,'covenantRedeem');
+      const p = { redeemHex:'51',kind:'singlesig',toAddress:ADDR,utxos:SEND_PARAMS.utxos };
+      const review = await router.route(makeRequest(POPUP_MESSAGES.COVENANT_PREVIEW,p,'review'),POPUP);
+      expect(review.ok).toBe(true);
+      p.reviewId = review.result.reviewId;
+      p.observedAt = review.result.reviewedAt;
+      if (mode === 'missing') delete p.reviewId;
+      if (mode === 'changed') p.toAddress = RECIPIENT;
+      if (mode === 'fee') p.feeSompi = '1400000';
+      if (mode === 'wrong input') p.utxos = [{...p.utxos[0],index:1}];
+      if (mode === 'sender changed') {
+        await keyring.forgetWallet({confirm:true});
+        await keyring.importMnemonic(MNEMONIC_B,PASS);
+      }
+      if (mode === 'expired') time += APPROVAL_TIMEOUT_MS;
+      if (mode === 'clock') time--;
+      const result = await router.route(makeRequest(POPUP_MESSAGES.COVENANT_REDEEM,p,'verify'),POPUP);
+      expect(result.ok).toBe(false);
+      expect(sign).not.toHaveBeenCalled();
+      expect(broadcastSignedTransaction).not.toHaveBeenCalled();
+    });
+  it('allows the exact claim once and never after the worker restarts', async () => {
+    const {router,keyring} = await fixture();
+    const sign = vi.spyOn(keyring,'covenantRedeem').mockImplementation(() => { throw new Error('test refusal'); });
+    const params = { redeemHex:'51',kind:'singlesig',toAddress:ADDR,utxos:SEND_PARAMS.utxos };
+    const review = await router.route(makeRequest(POPUP_MESSAGES.COVENANT_PREVIEW,params,'review'),POPUP);
+    params.reviewId = review.result.reviewId;
+    params.observedAt = review.result.reviewedAt;
+    for (const id of ['one','two']) await router.route(makeRequest(POPUP_MESSAGES.COVENANT_REDEEM,params,id),POPUP);
+    expect(sign).toHaveBeenCalledOnce();
+    const restarted = await fixture();
+    const again = vi.spyOn(restarted.keyring,'covenantRedeem');
+    await restarted.router.route(makeRequest(POPUP_MESSAGES.COVENANT_REDEEM,params,'after-restart'),POPUP);
+    expect(again).not.toHaveBeenCalled();
+  });
+});
+
+it('duplicate dapp receipt checks never refresh a one-minute idle lock', async () => {
+  let clock = 5000;
+  const now = () => clock;
+  const keyring = createSessionKeyring(memStorage(),{kdfParams:FAST,now});
+  await keyring.importMnemonic(MNEMONIC,PASS);
+  await keyring.setSettings({autoLockMinutes:1});
+  await keyring.approveConnection(PAGE.origin);
+  const router = createWorkerRouter({
+    keyring, runtimeId:RUNTIME, now, openApprovalUi:vi.fn(),
+    broadcastSignedTransaction:async tx=>transactionIdFor(tx),
+  });
+  const request = id => router.route(makeRequest(PAGE_MESSAGES.SEND_KASPA,
+    {toAddress:RECIPIENT,sompi:SEND_PARAMS.amountSompi},id),PAGE);
+  const first = request('first');
+  await vi.waitFor(() => expect(router.pendingList()).toHaveLength(1));
+  const id = router.pendingList()[0].id;
+  await router.route(makeRequest(POPUP_MESSAGES.CONFIRM_PENDING_SEND,{
+    id, params:await reviewedSend(router,SEND_PARAMS,id),
+  },'consent'),POPUP);
+  expect((await first).ok).toBe(true);
+  clock += 59000;
+  expect((await request('duplicate')).error).toMatch(/payment receipt/);
+  clock += 2000;
+  expect((await keyring.getState()).locked).toBe(true);
 });

@@ -24,17 +24,19 @@
 // DEFAULTS (owner directive 2026-10-11: stay on this device until Log out):
 //   autoLockMinutes 0, network 'mainnet' (NOT changeable - the product is Kaspa-only).
 
+import { assertOpcodeOperation } from '../../lib/opcodePolicy.js';
 import { createIndexedDbKeyStore } from './unlockKeyStore.js';
 import { createVault, createVaultFromHex, unlockVault, zeroize } from '../core/keyring.js';
 import { generateWalletMnemonic, isValidMnemonic, mnemonicSeed, deriveReceiveKey, keyFromPrivateHex } from '../core/derivation.js';
 import { deriveKip22ReceiveKey, kip22RecordFromXonly } from '../core/kip22.js';
-import { buildSendTransaction, planSendTransaction, signSendTransaction, p2pkScriptHex } from '../core/sendTx.js';
+import { buildSendTransaction, planSendTransaction, signSendTransaction, p2pkScriptHex, sendFeeQuote } from '../core/sendTx.js';
 import { reviewBuiltTransaction } from '../core/txReview.js';
-import { buildAndSignCovenantSpend, p2shScriptHex } from '../core/covenantSpend.js';
+import { buildAndSignCovenantSpend, p2shScriptHex, COVENANT_SPEND_PAYLOAD } from '../core/covenantSpend.js';
 import { outputScriptForAddress } from '../../lib/redeemer/spendSighash.js';
-import { previewSignPskt, signPsktWithKey } from './signPskt.js';
+import { reviewWalletPskt, signPsktWithKey } from './signPskt.js';
 import { signPersonalMessage, signMessageWithKey, messageOptions, isPlainMessage } from '../core/signMessage.js';
-import { covenantClaimFeeSompi } from '../core/feeMass.js';
+import { sigOpCount } from '../../lib/redeemer/covenantRedeemer.js';
+import { covenantClaimFeeSompi, claimWitnessBytes, quoteWalletFee, enforceWalletFee } from '../core/feeMass.js';
 import { encodeKaspaAddress, ADDRESS_VERSION } from '../../lib/multiparty/kaspaAddress.js';
 import { blake2b } from '@noble/hashes/blake2b';
 
@@ -857,9 +859,9 @@ export function createSessionKeyring(storage, opts = {}) {
       changeAddress: receive0.address, //  change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
       senderXonlyHex: receive0.xonlyHex,
     };
-    return feeSompi === undefined || feeSompi === null
-      ? planSendTransaction(input)
-      : buildSendTransaction({ ...input, feeSompi });
+    if (feeSompi == null) return planSendTransaction(input);
+    const built = buildSendTransaction({ ...input, feeSompi });
+    return { ...built, feeQuote:sendFeeQuote(built) };
   }
 
   /** Build a send for the CONFIRMATION SCREEN. Returns a JSON-SAFE PREVIEW ONLY: every
@@ -880,6 +882,8 @@ export function createSessionKeyring(storage, opts = {}) {
       to: params.toAddress,
       amountSompi: built.outputs[0].valueSompi.toString(),
       feeSompi: baseFeeSompi.toString(),
+      feePolicy: built.feePolicy || 'explicit',
+      feeQuote: built.feeQuote,
       totalFeeSompi: (baseFeeSompi + built.foldedDustSompi).toString(),
       totalDebitSompi: (built.totalInSompi - built.changeSompi).toString(),
       changeSompi: built.changeSompi.toString(),
@@ -916,6 +920,16 @@ export function createSessionKeyring(storage, opts = {}) {
     };
   }
 
+  // Journal writes and handoff checks can suspend before dispatch. Preserve
+  // the exact JSON verified after signing throughout that interval.
+  function immutablePayment(value) {
+    if (value && typeof value === 'object') {
+      for (const part of Object.values(value)) immutablePayment(part);
+      Object.freeze(value);
+    }
+    return value;
+  }
+
   /** Rebuild from the same parameters and sign, atomically. The WORKER calls this only
    * from the popup's explicit confirm - a page can never reach it. Deterministic:
    *  buildSendTransaction's selection is a stable largest-first sort, so the same utxos +
@@ -927,13 +941,14 @@ export function createSessionKeyring(storage, opts = {}) {
     const k = activeKey();
     const k22 = kip22SigningKey();
     try {
-      return signSendTransaction(built, { p2pk: k.privateKey, kip22: k22.privateKey }, {
+      const signed = signSendTransaction(built, { p2pk: k.privateKey, kip22: k22.privateKey }, {
         network: NETWORK,
         amountSompi: params.amountSompi,
         feeSompi: built.feeSompi,
         toAddress: params.toAddress,
         changeAddress: receive0.address, //  change stays on the address every reader scans (was KIP-22, unseen by balance, sites and coin merges)
       });
+      return immutablePayment(signed);
     } finally {
       zeroize(k.privateKey);
       if (k22.privateKey !== k.privateKey) zeroize(k22.privateKey);
@@ -968,7 +983,12 @@ export function createSessionKeyring(storage, opts = {}) {
   // the caller supplies. A dapp therefore cannot get a signature over anything except a
   // transaction it has shown the wallet in full.
   function signPsktSummary({ txJsonString, options }) {
-    return previewSignPskt({ txJsonString, options });
+    const { summary, digests } = reviewWalletPskt({ txJsonString, options });
+    // The consensus signature omits fields such as the compute budget and
+    // existing witnesses. Bind those to this approval without changing the
+    // digest or the transaction returned to the calling application.
+    const reviewBinding = sendPreviewBinding({ network: NETWORK, txJsonString, options, feeQuote: summary.feeQuote });
+    return { summary, digests: digests.map(digest => ({ ...digest, reviewBinding })) };
   }
 
   /** Sign a personal message (the Kaspa domain-separated scheme, see core/signMessage.js).
@@ -987,8 +1007,12 @@ export function createSessionKeyring(storage, opts = {}) {
     }
   }
 
-  function signPskt({ txJsonString, options }) {
+  function signPskt({ txJsonString, options }, expectedDigests) {
     requireUnlocked();
+    const { digests } = signPsktSummary({ txJsonString, options });
+    if (JSON.stringify(digests) !== JSON.stringify(expectedDigests)) {
+      throw new Error('Transaction changed since the preview. Review it again before signing.');
+    }
     const k = activeKey();
     try {
       return signPsktWithKey({ txJsonString, options, privateKey: k.privateKey });
@@ -1016,23 +1040,56 @@ export function createSessionKeyring(storage, opts = {}) {
     if (typeof redeemHex !== 'string' || !/^[0-9a-f]+$/i.test(redeemHex) || redeemHex.length < 2) {
       throw new Error('Enter the covenant redeem script as hex.');
     }
+    assertOpcodeOperation(redeemHex, {network:NETWORK, operation:'recover'});
     const preimage = preimageHex ? hexFromString(preimageHex) : undefined;
-    const totalIn = (utxos || []).reduce((a, u) => a + BigInt(String(u.amountSompi)), 0n);
+    if (!Array.isArray(utxos) || !utxos.length) throw new Error('No covenant coins available. Refresh the claim.');
+    const expected = p2shScriptHex(hexFromString(redeemHex), blake2b256);
+    const seen = new Set();
+    let totalIn = 0n;
+    for (const coin of utxos) {
+      const outpoint = String(coin.txid).toLowerCase() + ':' + coin.index;
+      if (!/^[0-9a-f]{64}$/i.test(coin.txid) || !Number.isSafeInteger(coin.index) ||
+          coin.index < 0 || coin.index > 0xffffffff || seen.has(outpoint) ||
+          !/^[1-9]\d{0,19}$/.test(String(coin.amountSompi)) ||
+          (typeof coin.amountSompi === 'number' && !Number.isSafeInteger(coin.amountSompi)) ||
+          coin.reorged || coin.covenantId || (coin.scriptHex !== undefined && coin.scriptHex !== expected)) {
+        throw new Error('An input is invalid, repeated or no longer at this covenant. Refresh the claim.');
+      }
+      seen.add(outpoint);
+      totalIn += BigInt(coin.amountSompi);
+    }
+    if (totalIn > 0xffffffffffffffffn) throw new Error('Claim inputs exceed the supported amount.');
+    const automatic = feeSompi === undefined || feeSompi === null;
+    if (!automatic && (!/^[1-9]\d{0,19}$/.test(String(feeSompi)) ||
+        (typeof feeSompi === 'number' && !Number.isSafeInteger(feeSompi)))) {
+      throw new Error('The claim fee must be an exact positive integer.');
+    }
     // A MISSING FEE IS PRICED, NOT GUESSED. This defaulted to a flat 10000 sompi, which the
     // node rejects for anything but the smallest shape ("under the required amount... for
     // compute mass"), and it did so silently: the caller looked correct and the transaction
     // died at broadcast blaming the fee. Absent an explicit fee, price the actual claim shape.
-    const fee = feeSompi === undefined || feeSompi === null
-      ? covenantClaimFeeSompi(redeemHex.length / 2, 1, 27, (utxos || []).length || 1)
+    const fee = automatic
+      ? covenantClaimFeeSompi(redeemHex.length / 2, sigOpCount(kind, satisfierExtra || {}),
+        COVENANT_SPEND_PAYLOAD.length, utxos.length, outputScriptForAddress(toAddress).scriptHex.length / 2, preimage?.length || 0)
       : BigInt(String(feeSompi));
     if (totalIn <= fee) throw new Error('The covenant UTXOs do not cover the fee.');
+    const ops = sigOpCount(kind, satisfierExtra || {});
+    const quoteInput = {
+      version:0, payloadLen:COVENANT_SPEND_PAYLOAD.length,
+      inputs:utxos.map(u => ({ value:u.amountSompi,scriptLen:expected.length/2,sigOps:ops,
+        sigScriptLen:claimWitnessBytes(redeemHex.length/2,ops,preimage?.length || 0) })),
+      outputs:[{value:totalIn-fee,scriptLen:outputScriptForAddress(toAddress).scriptHex.length / 2}],
+    };
+    const feeQuote = enforceWalletFee(quoteWalletFee(quoteInput));
     return {
+      feeQuote, quoteInput,
       redeemHex: redeemHex.toLowerCase(),
       kind,
       branch,
       preimage,
       utxos,
       toAddress,
+      automatic,
       amountSompi: (totalIn - fee).toString(),
       feeSompi: fee.toString(),
       satisfierExtra,
@@ -1069,12 +1126,19 @@ export function createSessionKeyring(storage, opts = {}) {
     if (!review.ok) throw new Error(review.error);
     return {
       preview: {
+        binding: sendPreviewBinding({
+          network: NETWORK, signer: receive0.address, kind: p.kind, branch: p.branch, redeem: p.redeemHex,
+          destination: p.toAddress, fee: p.feeSompi, automatic: p.automatic, feeQuote: p.feeQuote,
+          inputs: p.utxos.map(u => [u.txid, u.index, String(u.amountSompi)]),
+          preimage: p.preimage, extra: p.satisfierExtra,
+        }),
         covenantAddress: covenantAddressFor(p.redeemHex),
         kind: p.kind,
         branch: p.branch || null,
         to: p.toAddress,
         amountSompi: p.amountSompi,
         feeSompi: p.feeSompi,
+        feeQuote: p.feeQuote,
         utxoCount: (p.utxos || []).length,
         network: NETWORK,
         reviewLines: review.lines,
@@ -1101,7 +1165,28 @@ export function createSessionKeyring(storage, opts = {}) {
         privateKey: k.privateKey,
         satisfierExtra: p.satisfierExtra,
       });
-      return { restTransaction };
+      const tx = restTransaction.transaction;
+      const out = tx.outputs[0];
+      if (tx.version !== 0 || tx.lockTime !== 0 || tx.subnetworkId !== '00'.repeat(20) ||
+          restTransaction.allowOrphan !== false || tx.payload !== bytesToHex(COVENANT_SPEND_PAYLOAD) ||
+          tx.inputs.length !== p.utxos.length || tx.outputs.length !== 1 ||
+          out.amount !== p.amountSompi || out.scriptPublicKey.version !== 0 ||
+          out.scriptPublicKey.scriptPublicKey !== outputScriptForAddress(p.toAddress).scriptHex) {
+        throw new Error('The claim changed. Review the outputs and fee again.');
+      }
+      const inputs = tx.inputs.map((u,i) => {
+        const planned = p.quoteInput.inputs[i];
+        const sigScriptLen = u.signatureScript.length / 2;
+        if (u.sequence !== 0 || !u.signatureScript.endsWith(p.redeemHex) ||
+            u.previousOutpoint.transactionId !== p.utxos[i].txid.toLowerCase() ||
+            u.previousOutpoint.index !== p.utxos[i].index || u.sigOpCount !== planned.sigOps ||
+            BigInt(sigScriptLen) > planned.sigScriptLen) {
+          throw new Error('The final claim witness exceeds the reviewed quote. Review it again.');
+        }
+        return {...planned, sigScriptLen};
+      });
+      enforceWalletFee(quoteWalletFee({...p.quoteInput,inputs}));
+      return immutablePayment({ restTransaction });
     } finally {
       zeroize(k.privateKey);
     }

@@ -443,15 +443,15 @@ describe('send flows', () => {
     utxos: UTXOS,
     toAddress: 'kaspa:qp8junh7a32a374wkh7yrac9jl7x3sf4hl5pw3xvlvkpymutt3dus6zzy0xzf',
     amountSompi: '100000000',
-    feeSompi: '10000',
+    feeSompi: '300000',
   };
 
   it('buildSend previews EVERYTHING the user must see, and returns NO built object (JSON-safe)', async () => {
     const { kr } = fixture();
     await kr.importMnemonic(MNEMONIC, PASS);
     const result = kr.buildSend(PARAMS);
-    expect(result.preview).toMatchObject({ amountSompi: '100000000', feeSompi: '10000', network: 'mainnet' });
-    expect(BigInt(result.preview.changeSompi)).toBe(500000000n - 100000000n - 10000n);
+    expect(result.preview).toMatchObject({ amountSompi: '100000000', feeSompi: '300000', network: 'mainnet' });
+    expect(BigInt(result.preview.changeSompi)).toBe(500000000n - 100000000n - 300000n);
     // No built object crosses the wire, and the whole result survives JSON (no BigInt).
     expect(result.built).toBeUndefined();
     expect(() => JSON.stringify(result)).not.toThrow();

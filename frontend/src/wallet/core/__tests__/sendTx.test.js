@@ -1,3 +1,4 @@
+import { outputScriptForAddress } from '../../../lib/redeemer/spendSighash.js';
 // sendTx.test.js - the plain-send builder against the committed consensus fixture.
 //
 // THE FIXTURE IS THE BRIDGE TO CONSENSUS. tests/fixtures/wallet-core-send.json holds one
@@ -295,5 +296,70 @@ describe('refusal paths (each one is money not lost)', () => {
       amountSompi: '1000000',
       feeSompi: undefined,
     })).toThrow(/duplicate UTXO outpoint/i);
+  });
+});
+
+describe('wallet fee and immutable signing plan', () => {
+  it.each([Number.MAX_SAFE_INTEGER+1,'0x12',null,['100000000']])('rejects lossy or ambiguous input values (%j)', raw => {
+    const p = buildParams();
+    p.utxos[0].amountSompi = raw;
+    expect(() => buildSendTransaction(p)).toThrow(/integer|exact|amount/i);
+  });
+  it('prices actual recipient and change scripts rather than inferring them from the input', async () => {
+    const {minStandardFeeForShape} = await import('../feeMass.js');
+    const k22 = deriveKip22Key(seed,0,0);
+    const p = buildParams();
+    const built = planSendTransaction({...p,toAddress:k22.address,amountSompi:'40000000',note:'memo'});
+    const sizes = built.outputs.map(output => output.scriptHex.length / 2);
+    expect(sizes).toEqual([35,34]);
+    expect(built.feeSompi).toBe(minStandardFeeForShape([{sigScriptLen:66,sigOps:1}],sizes,4));
+    k22.privateKey.fill(0);
+  });
+  it('refuses any changed digest before a key can be used', () => {
+    const built = planSendTransaction(buildParams());
+    built.sighashes[0]='11'.repeat(32);
+    expect(() => signSendTransaction(built,sender.privateKey)).toThrow(/digest|plan|review/i);
+  });
+  it('refuses a larger final witness and any changed fee allocation', async () => {
+    const {assertFinalSendShape} = await import('../sendTx.js');
+    const built = planSendTransaction(buildParams());
+    const {restTransaction} = signSendTransaction(built,sender.privateKey);
+    assertFinalSendShape(built,restTransaction);
+    const altered = structuredClone(restTransaction);
+    altered.transaction.inputs[0].signatureScript += '00';
+    expect(() => assertFinalSendShape(built,altered)).toThrow(/witness|review/i);
+    const out = restTransaction.transaction.outputs[0];
+    out.amount = String(BigInt(out.amount)-1n);
+    expect(() => assertFinalSendShape(built,restTransaction)).toThrow(/amount|review/i);
+  });
+});
+
+describe('wallet spend observations', () => {
+  const account = 'kaspa:qqd6e65yefepe9wk0m9vuxdufxd80sphy67gwwd0vdaumzdt4tc9s3qt0lqeh';
+  const outpoint = {transactionId:'cc'.repeat(32),index:1};
+  const coin = {amount:'123456789',scriptPublicKey:outputScriptForAddress(account).scriptHex};
+  it('rereads with no cache or credentials even when the previous lookup succeeded', async () => {
+    const { readSpendUtxos } = await import('../index.js');
+    const options = [];
+    const read = () => readSpendUtxos(account,undefined,async (url, opts) => {
+      options.push(opts);
+      return Response.json(options.length === 1 ? [{outpoint,utxoEntry:coin}] : []);
+    });
+    expect(await read()).toHaveLength(1);
+    expect(await read()).toHaveLength(0);
+    expect(options).toHaveLength(2);
+    for (const opts of options) expect(opts).toMatchObject({cache:'no-store',credentials:'omit',redirect:'error'});
+  });
+  it.each([{is_accepted:false}, {outpoint:{...outpoint,index:null}}, {utxoEntry:{...coin,scriptPublicKey:''}},
+    {utxoEntry:{...coin,scriptPublicKey:'00'}}, {utxoEntry:{...coin,covenantId:'ef'.repeat(32)}},
+    {utxoEntry:{...coin,amount:'0'}}])('refuses inconsistent node observations %o', async change => {
+    const { readSpendUtxos } = await import('../index.js');
+    await expect(readSpendUtxos(account,undefined,async () =>
+      Response.json([{outpoint,utxoEntry:coin,...change}]))).rejects.toThrow(/coin/i);
+  });
+  it('invalidates observations on stale, missing or reversed clocks', async () => {
+    const { assertRecentSpend } = await import('../index.js');
+    expect(() => assertRecentSpend(500,500)).not.toThrow();
+    for (const time of [499,10500,NaN]) expect(() => assertRecentSpend(500,time)).toThrow(/review/i);
   });
 });

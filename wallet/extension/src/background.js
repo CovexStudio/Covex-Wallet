@@ -6,6 +6,7 @@
 // The background context holds the unlocked seed in memory. If the browser unloads it,
 // that death is a lock and the popup's unlock screen is the recovery.
 
+import { readIndexedTransaction } from '../../../frontend/src/wallet/core/indexedReceipt.js';
 import { createSessionKeyring } from '../../../frontend/src/wallet/ext/sessionKeyring.js';
 import { createWorkerRouter } from '../../../frontend/src/wallet/ext/workerRouter.js';
 import { APPROVAL_STORE_KEY } from '../../../frontend/src/wallet/ext/approvalContract.js';
@@ -20,10 +21,8 @@ const storage = {
 
 const keyring = createSessionKeyring(storage);
 
-// The approval envelope also carries the exact signed body and deterministic txid for an
-// in-flight send. It must survive both MV3 worker teardown and a full mobile browser restart,
-// so it lives in local storage with trusted-context access. The record contains no private key
-// and expires automatically. A missing local area fails approval creation closed.
+// Persist public receipts in trusted storage before dispatch. Neither waking the
+// worker nor restoring a popup may sign or replay a transaction.
 const trustedApprovalStoreReady = Promise.resolve().then(() => (
   chrome.storage.local?.setAccessLevel?.({ accessLevel: 'TRUSTED_CONTEXTS' })
 ));
@@ -63,6 +62,7 @@ const router = createWorkerRouter({
   runtimeId: chrome.runtime.id,
   extensionUrl: chrome.runtime.getURL('/'),
   fetchBalanceSompi: (address) => fetchAddressBalanceSompi(address, 'mainnet'),
+  lookupTransaction: readIndexedTransaction,
   openApprovalUi,
   approvalStore,
   onPersistenceError: () => {

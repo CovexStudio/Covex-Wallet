@@ -44,7 +44,7 @@ describe('the send approval card reads its UTXOs while the user is reading the r
   const body = renderSendSource();
 
   it('starts the read at render, not inside the approve click', () => {
-    const prefetch = body.indexOf("fetchAddressUtxos(state.address, 'mainnet')");
+    const prefetch = body.indexOf("readSpendUtxos(state.address)");
     const click = body.indexOf('approve.onclick');
     expect(prefetch).toBeGreaterThan(-1);
     expect(click).toBeGreaterThan(-1);
@@ -63,16 +63,15 @@ describe('the send approval card reads its UTXOs while the user is reading the r
     expect(body).toMatch(/if \(utxoPrefetchUsable\(slot, state\.address, Date\.now\(\)\)\)/);
     expect(connectSrc).toContain("import { utxoPrefetchUsable } from '../../frontend/src/wallet/hosted/utxoPrefetch.js';");
     // The fallback path is a real second read, not a throw and not an empty set.
-    expect(body).toMatch(/return fetchAddressUtxos\(state\.address, 'mainnet'\);/);
-    //...and the click consumes the freshness-checked accessor, never the raw promise.
-    expect(body).toMatch(/const utxos = await freshUtxos\(\);/);
+    expect(body).toMatch(/return readSpendUtxos\(state\.address\);/);
+    const click = body.slice(body.indexOf('approve.onclick'));
+    expect(click).not.toContain('await freshUtxos()');
+    expect(click).toContain('const utxos = await readSpendUtxos(state.address)');
   });
 
-  it('retires the slot the moment its coins are handed to a signing attempt', () => {
-    // A rejected broadcast re-enables Approve. Without this the retry replays the identical
-    // stale set and fails identically. It must stamp the slot OBJECT, because freshUtxos
-    // closes over that object - deleting the Map entry alone cannot invalidate the closure.
-    expect(body).toMatch(/const utxos = await freshUtxos\(\);[\s\S]{0,600}?slot\.at = 0;/);
+  it('retires the slot before obtaining a separate observation on every click', () => {
+    const click = body.slice(body.indexOf('approve.onclick'));
+    expect(click).toMatch(/slot\.at = 0;[\s\S]{0,200}?const utxos = await readSpendUtxos\(state\.address\);/);
     const consumed = body.indexOf('slot.at = 0;');
     const signed = body.indexOf('keyring.confirmSend');
     expect(consumed).toBeGreaterThan(-1);

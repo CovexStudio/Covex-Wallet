@@ -41,7 +41,9 @@ describe('hosted send approval wiring', () => {
     const began = source.indexOf('router.beginSendApproval(item.id)', inputIdentity);
     const journal = source.indexOf('sendJournal.submit({', inputIdentity);
     const atomicCheck = source.indexOf('router.runApprovalCurrent(', journal);
-    const signing = source.indexOf('() => keyring.confirmSend(params)', journal);
+    const recent = source.indexOf('assertRecentSpend(observedAt)', atomicCheck);
+    expect(recent).toBeGreaterThan(atomicCheck);
+    const signing = source.indexOf('return keyring.confirmSend(params)', recent);
     expect(rebuilt).toBeGreaterThan(-1);
     expect(binding).toBeGreaterThan(rebuilt);
     expect(inputIdentity).toBeGreaterThan(binding);
@@ -63,7 +65,9 @@ describe('hosted send approval wiring', () => {
     expect(recovery).toBeGreaterThan(-1);
     expect(recovery).toBeLessThan(firstScreen);
     expect(connectSource).toContain('router.rejectApproval(item.id, error)');
-    expect(connectSource).toContain("clear.textContent = operation.state === 'unknown' ? 'I checked - clear'");
+    expect(connectSource).toContain("check.textContent = 'Check transaction'");
+    expect(connectSource).toContain('await sendJournal.reconcile(operation.id, observed)');
+    expect(connectSource).not.toContain('I checked - clear');
   });
 
   it('requires an explicit choice before returning an accepted saved receipt', () => {
@@ -78,9 +82,9 @@ describe('hosted send approval wiring', () => {
   it('routes standalone sends and covenant redeems through the shared journal instance', () => {
     expect(appSource).not.toContain('broadcastTransaction');
     expect(appSource.match(/dapp\.transactionJournal\.submit\(\{/g)).toHaveLength(2);
-    expect(appSource).toContain('sign: () => kr.withCurrentWallet(() => {');
+    expect(appSource.match(/sign: async \(\) => \{/g)).toHaveLength(2);
     expect(appSource).toContain("operationType: 'covenant'");
-    expect(appSource).toContain('sign: () => kr.withCurrentWallet(() => kr.covenantRedeem(input))');
+    expect(appSource).toContain('return kr.covenantRedeem(checked)');
     expect(appSource).toContain('hostedInputKey(preview.inputs)');
     expect(appSource).toContain('hostedInputKey(input.utxos)');
     expect(appSource).toContain('!!e?.outcomeUnknown || !!e?.acceptedReceipt');
@@ -91,13 +95,15 @@ describe('hosted send approval wiring', () => {
     const end = appSource.indexOf('function renderCovPreview(input, preview)', start);
     const standalone = appSource.slice(start, end);
     const click = standalone.indexOf('confirm.onclick = async () =>');
-    const boundary = standalone.indexOf('sign: () => kr.withCurrentWallet(() => {', click);
-    const rebuild = standalone.indexOf('const rebuiltPreview = kr.buildSend(params).preview', click);
+    const boundary = standalone.indexOf('return kr.withCurrentWallet(() => {', click);
+    const rebuild = standalone.indexOf('const rebuiltPreview = kr.buildSend(checked).preview', click);
     const compare = standalone.indexOf('assertSendPreviewUnchanged(preview, rebuiltPreview)', rebuild);
-    const sign = standalone.indexOf('return kr.confirmSend(params)', compare);
+    const sign = standalone.indexOf('return kr.confirmSend(checked)', compare);
 
     expect(click).toBeGreaterThan(-1);
-    expect(boundary).toBeGreaterThan(click);
+    const observed = standalone.indexOf('utxos: await walletSpendUtxos(state, signal)', click);
+    expect(observed).toBeGreaterThan(click);
+    expect(boundary).toBeGreaterThan(observed);
     expect(rebuild).toBeGreaterThan(boundary);
     expect(compare).toBeGreaterThan(rebuild);
     expect(sign).toBeGreaterThan(compare);
@@ -112,19 +118,22 @@ describe('hosted send approval wiring', () => {
     expect(connectSource).toContain('if (from && !contextError) rememberPeer(from, origin)');
 
     const assertions = appSource.match(/dapp\.assertTopLevelApproval\(\)/g) || [];
-    expect(assertions).toHaveLength(3);
-    const walletBoundary = appSource.indexOf('sign: () => kr.withCurrentWallet(() => {');
-    const freshCheck = appSource.indexOf('dapp.assertTopLevelApproval()', walletBoundary);
-    expect(freshCheck).toBeGreaterThan(walletBoundary);
-    expect(freshCheck).toBeLessThan(appSource.indexOf('kr.confirmSend(params)', walletBoundary));
-    for (const signingCall of [
-      'sign: () => kr.withCurrentWallet(() => {',
-      'sign: () => kr.withCurrentWallet(() => kr.covenantRedeem(input))',
-    ]) {
-      const signAt = appSource.indexOf(signingCall);
-      const assertAt = appSource.lastIndexOf('dapp.assertTopLevelApproval()', signAt);
-      expect(assertAt).toBeGreaterThan(-1);
-      expect(signAt).toBeGreaterThan(assertAt);
+    expect(assertions).toHaveLength(4);
+    for (const call of ['return kr.confirmSend(checked)', 'return kr.covenantRedeem(checked)']) {
+      const sign = appSource.indexOf(call);
+      const journal = appSource.lastIndexOf('dapp.transactionJournal.submit({', sign);
+      const initialGate = appSource.lastIndexOf('dapp.assertTopLevelApproval()', journal);
+      const checkRelease = appSource.indexOf('await verifyWalletBuild()', journal);
+      const currentWallet = appSource.indexOf('return kr.withCurrentWallet(() => {', checkRelease);
+      const controller = appSource.indexOf('assertCurrentBuild()', currentWallet);
+      const freshGate = appSource.indexOf('dapp.assertTopLevelApproval()', controller);
+      expect(initialGate).toBeGreaterThan(-1);
+      expect(journal).toBeGreaterThan(initialGate);
+      expect(checkRelease).toBeGreaterThan(journal);
+      expect(currentWallet).toBeGreaterThan(checkRelease);
+      expect(controller).toBeGreaterThan(currentWallet);
+      expect(freshGate).toBeGreaterThan(controller);
+      expect(sign).toBeGreaterThan(freshGate);
     }
   });
 });

@@ -9,6 +9,7 @@ import {
   PROVIDER_EVENTS,
   interruptedRequestError,
   isReviewRequest,
+  validWorkerResponse,
   makeError,
   makeRequest,
 } from '../../../frontend/src/wallet/ext/messages.js';
@@ -46,7 +47,7 @@ window.addEventListener('message', async (ev) => {
   let response;
   try {
     response = await chrome.runtime.sendMessage(msg);
-    if (!response || response.id !== msg?.id) throw new Error('Covex Wallet lost the response channel.');
+    if (!validWorkerResponse(response, msg?.type) || response.id !== msg?.id) throw new Error('Covex Wallet lost the response channel.');
   } catch (error) {
     response = makeError(msg?.id, interruptedRequestError(msg?.type, error?.message || 'Request failed.'));
   } finally {
@@ -68,7 +69,8 @@ chrome.runtime.onMessage.addListener((msg) => {
   // check and disclose the unlocked account to every open tab, including never-approved sites.
   chrome.runtime.sendMessage(makeRequest(PAGE_MESSAGES.GET_ACCOUNTS, {}, id)).then(
     (response) => {
-      const accounts = response?.ok && response.id === id && Array.isArray(response.result)
+      const accounts = validWorkerResponse(response, PAGE_MESSAGES.GET_ACCOUNTS) &&
+          response.ok && response.id === id && Array.isArray(response.result)
         ? response.result
         : [];
       window.postMessage({

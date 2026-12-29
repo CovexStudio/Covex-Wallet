@@ -78,3 +78,8 @@ describe('buildAndSignCovenantDeploy', () => {
     expect(() => buildAndSignCovenantDeploy({ ...base(), privateKey: new Uint8Array(31) })).toThrow(/32 raw bytes/);
   });
 });
+
+it.each(['a6','db','dc','dd','e0','e1','e2','e3','e4','e5'])('blocks funding instruction %s before touching a signer', byte => {
+  expect(()=>buildAndSignCovenantDeploy({redeemHex:byte})).toThrow(/unsupported kaspa opcode/i);
+  expect(()=>buildAndSignCovenantDeploy({redeemHex:'01'+byte})).toThrow(/privateKey/);
+});

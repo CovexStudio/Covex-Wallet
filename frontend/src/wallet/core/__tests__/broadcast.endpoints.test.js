@@ -7,12 +7,8 @@ import {
   SAME_ORIGIN_API_BASE,
 } from '../broadcast.js';
 
-// The wallet core's broadcast walks the site's own relay first and the public REST endpoint
-// second (owner decision, 2026-09-06). These tests pin the order, and the two answers that
-// must STOP the walk: a 400 (the node's verdict on this exact transaction) and a 504 (the
-// site's node went silent after taking the transaction, so it may already be in the mempool
-// and must not be resubmitted anywhere). Only a relay known not to have submitted permits fallback.
-
+// Select the appropriate route before submission. A missing or ambiguous
+// reply from the selected route cannot authorize another POST.
 const REST_TX = { transaction: { version: 0, inputs: [], outputs: [] }, allowOrphan: false };
 const TXID = transactionIdFor(REST_TX);
 const SITE = `${SAME_ORIGIN_API_BASE}/broadcast`;
@@ -71,7 +67,7 @@ describe('broadcastEndpoints', () => {
   });
 });
 
-describe('broadcastTransaction - the walk', () => {
+describe('broadcastTransaction - a single transport', () => {
   const opts = (fetchImpl) => ({ fetchImpl, apiBase: '/api' });
 
   it('returns the site relay answer and never touches the public endpoint', async () => {
@@ -81,21 +77,20 @@ describe('broadcastTransaction - the walk', () => {
     expect(warn).not.toHaveBeenCalled();
   });
 
-  it('moves on to the public endpoint when the site could not relay (503 node down), and logs one line', async () => {
+  it('does not send again when the site reports a node disconnect', async () => {
     const fetchImpl = fakeFetch({ [SITE]: res(503, { error: 'the node is not connected' }), [PUBLIC_REST_BROADCAST_URL]: res(200, { transactionId: TXID }) });
-    await expect(broadcastTransaction(REST_TX, opts(fetchImpl))).resolves.toBe(TXID);
-    expect(fetchImpl.calls).toEqual([SITE, PUBLIC_REST_BROADCAST_URL]);
-    expect(warn).toHaveBeenCalledTimes(1);
-    expect(String(warn.mock.calls[0][0])).toMatch(/could not relay \(HTTP 503\)/);
+    await expect(broadcastTransaction(REST_TX, opts(fetchImpl))).rejects.toMatchObject({ outcomeUnknown:true, txid:TXID });
+    expect(fetchImpl.calls).toEqual([SITE]);
+    expect(warn).not.toHaveBeenCalled();
   });
 
-  it('stops after a transport failure and falls back only when the relay is absent (404)', async () => {
+  it('stops after a transport failure or missing relay', async () => {
     const down = fakeFetch({ [SITE]: new TypeError('Failed to fetch'), [PUBLIC_REST_BROADCAST_URL]: res(200, { transactionId: TXID }) });
     await expect(broadcastTransaction(REST_TX, opts(down))).rejects.toMatchObject({ outcomeUnknown: true });
     expect(down.calls).toEqual([SITE]);
     const noApi = fakeFetch({ [SITE]: res(404, 'not found'), [PUBLIC_REST_BROADCAST_URL]: res(200, { transactionId: TXID }) });
-    await expect(broadcastTransaction(REST_TX, opts(noApi))).resolves.toBe(TXID);
-    expect(noApi.calls).toEqual([SITE, PUBLIC_REST_BROADCAST_URL]);
+    await expect(broadcastTransaction(REST_TX, opts(noApi))).rejects.toMatchObject({ outcomeUnknown:true, txid:TXID });
+    expect(noApi.calls).toEqual([SITE]);
   });
 
   it('a 400 from the site is the node verdict: final, in its own words, no second submission', async () => {
@@ -112,10 +107,14 @@ describe('broadcastTransaction - the walk', () => {
 
   it('a public rejection is a final node verdict when no earlier POST lost its response', async () => {
     const rejected = fakeFetch({ [SITE]: res(404, 'no relay here'), [PUBLIC_REST_BROADCAST_URL]: res(400, 'orphan') });
-    // An orphan (the coin is gone) is a collided spend: plain words, code coin_moved, node text kept.
-    await expect(broadcastTransaction(REST_TX, opts(rejected))).rejects.toMatchObject({ nodeVerdict: true, code: 'coin_moved', nodeText: expect.stringMatching(/orphan/), message: 'Someone entered at the same moment. Nothing was taken. Sign again to enter.' });
+    // A missing input does not establish who moved it or whether a retry is safe.
+    await expect(broadcastTransaction(REST_TX, {fetchImpl:rejected,apiBase:null})).rejects.toMatchObject({
+      nodeVerdict:true, code:'coin_moved', nodeText:'orphan',
+      message:'A coin needed for this transaction may no longer be available. Check your transaction history and refresh your balance before continuing.',
+    });
+    expect(rejected.calls).toEqual([PUBLIC_REST_BROADCAST_URL]);
     const fee = fakeFetch({ [SITE]: res(404, 'no relay here'), [PUBLIC_REST_BROADCAST_URL]: res(400, 'fee too low') });
-    await expect(broadcastTransaction(REST_TX, opts(fee))).rejects.toThrow(/HTTP 400.*fee too low/);
+    await expect(broadcastTransaction(REST_TX, {fetchImpl:fee,apiBase:null})).rejects.toThrow(/HTTP 400.*fee too low/);
   });
 
   it('keeps the outcome UNKNOWN when a relay answers 5xx after possibly submitting, with no replay', async () => {
@@ -145,7 +144,7 @@ describe('broadcastTransaction - the walk', () => {
       [PUBLIC_REST_BROADCAST_URL]: res(503, 'public node unavailable'),
     });
     let error;
-    try { await broadcastTransaction(REST_TX, opts(fetchImpl)); } catch (caught) { error = caught; }
+    try { await broadcastTransaction(REST_TX, {fetchImpl,apiBase:null}); } catch (caught) { error = caught; }
     expect(error).toMatchObject({ outcomeUnknown: true, txid: TXID });
     expect(error.message).toMatch(/UNKNOWN/);
   });
@@ -265,3 +264,72 @@ it('includes a version-1 output binding in the transaction id', () => {
   expect(bound).not.toBe(unbound);
 });
 
+
+describe('one transport and explicit evidence after dispatch', () => {
+  it.each([
+    [200, {transactionId: TXID, txid: '00'.repeat(32)}],
+    [200, '{"transactionId":"wrong","transactionId":"'+TXID+'"}'],
+    [200, '{"accepted":false,"acc\\u0065pted":true,"transactionId":"'+TXID+'"}'],
+    [200, {transactionId: TXID, isAccepted:false}],
+    [200, {transactionId: TXID, checkOnly:true}],
+    [400, '{"error":"Fee too low","submitted":true,"submitted":false}'],
+    [400, {error:'Fee too low',isAccepted:true}],
+    [200, {transactionId: TXID, transactionID:'00'.repeat(32)}],
+    [200, {transactionId: TXID, outcome:'unknown'}],
+    [200, {transactionId: TXID, message:'rejected'}],
+    [200, {transactionId: TXID, outcomeUnknown: true}],
+    [200, {transactionId: TXID, ok: false}],
+    [200, {transactionId: TXID, accepted: 'false'}],
+    [200, {transactionId: TXID, status: 'failed'}],
+    [202, {transactionId: TXID}],
+    [400, {error: 'Rejected transaction: already in mempool'}],
+    [400, {error: 'Already known'}],
+    [400, {error: 'Fee too low', submitted: true}],
+    [400, {error: 'Fee too low', transactionId: TXID}],
+    [404, {accepted: true, transactionId: TXID}],
+    [405, 'Bad gateway'],
+    [503, {submitted: true, error: 'the node is not connected'}],
+  ])('keeps contradictory HTTP %i reply %# unresolved', async (status, data) => {
+    const fetchImpl = fakeFetch({[SITE]: res(status, data), [PUBLIC_REST_BROADCAST_URL]: res(200,{transactionId:TXID})});
+    await expect(broadcastTransaction(REST_TX, {fetchImpl, apiBase:'/api'}))
+      .rejects.toMatchObject({outcomeUnknown:true, txid: TXID});
+    expect(fetchImpl.calls).toEqual([SITE]);
+  });
+
+  it('prevents redirects from replaying the POST to another destination', async () => {
+    const fetchImpl = fakeFetch({[SITE]:res(200,{transactionId:TXID})});
+    await expect(broadcastTransaction(REST_TX,{fetchImpl,apiBase:'/api'})).resolves.toBe(TXID);
+    expect(fetchImpl.mock.calls[0][1].redirect).toBe('error');
+  });
+});
+
+describe('a proxy or inconsistent refusal cannot release a payment',()=>{
+  it.each([
+    '<html><title>fee too low</title></html>',
+    'Accepted previously. Fee too low on next request.',
+    'Rejected transaction: accepted previously',
+    'Rejected transaction: timed out',
+    'Rejected transaction: lost connection to node',
+    {error:'Fee too low',rejected:false},
+    {error:'Fee too low',reason:'already accepted'},
+    {error:'Fee too low',message:'outcome uncertain'},
+    {error:'Fee too low',outcome:'unknown'},
+    {error:'Fee too low',transactionID:TXID},
+    {submitted:false,error:{message:'unreadable'}},
+    {submitted:false,error:'appeared accepted'},
+  ])('keeps response %# inconclusive and sends exactly once',async body=>{
+    const fetchImpl=fakeFetch({[PUBLIC_REST_BROADCAST_URL]:res(400,body)});
+    await expect(broadcastTransaction(REST_TX,{fetchImpl,apiBase:null}))
+      .rejects.toMatchObject({outcomeUnknown:true,txid:TXID});
+    expect(fetchImpl.calls).toEqual([PUBLIC_REST_BROADCAST_URL]);
+  });
+  it.each([
+    {error:'Rejected transaction: bad signature',success:false,tx_id:null},
+    {error:'Fee too low',rejected:true,accepted:false},
+    {error:'No transaction submitted.',submitted:false},
+  ])('preserves explicit rejection %#',async body=>{
+    const fetchImpl=fakeFetch({[SITE]:res(400,body)});
+    await expect(broadcastTransaction(REST_TX,{fetchImpl,apiBase:'/api'})).rejects.toMatchObject({nodeVerdict:true});
+    expect(fetchImpl.calls).toEqual([SITE]);
+  });
+});

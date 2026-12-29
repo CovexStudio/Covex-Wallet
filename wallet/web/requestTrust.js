@@ -44,3 +44,66 @@ export function assertReviewedSigner(shown, active) {
 export function needsScriptReview(review) {
   return !!review?.outputs?.some(output => output.role === 'unknown' || output.role === 'other-script');
 }
+
+// A URL alone is not evidence that the controller is running the expected bytes.
+// An older worker cannot answer this challenge and must update before signing.
+function workerStamp(controller) {
+  return new Promise((resolve, reject) => {
+    const { port1, port2 } = new globalThis.MessageChannel();
+    const timer = setTimeout(() => finish(null), 2000);
+    function finish(value) {
+      clearTimeout(timer);
+      port1.close();
+      resolve(value);
+    }
+    port1.onmessage = event => finish(event.data?.shell_hash);
+    try {
+      controller.postMessage({type:'covex-wallet-build'}, [port2]);
+    } catch (error) {
+      clearTimeout(timer);
+      port1.close();
+      port2.close();
+      reject(error);
+    }
+  });
+}
+
+// Never use a cached build receipt to authorize signing. Verify at the user's
+// action, then recheck the same controller inside the wallet's account lock.
+export async function verifyHostedBuild(build, env = globalThis) {
+  const local = ['localhost','127.0.0.1','[::1]'].includes(env.location.hostname);
+  if (build?.release !== true) {
+    if (local && build?.release === false) return () => {};
+    throw new Error('This wallet preview cannot sign here. Open the published wallet to continue.');
+  }
+  const stale = () => Object.assign(new Error(
+    'Could not verify the current wallet version. Reconnect and reload the wallet before signing.'
+  ), {reviewExpired:true});
+  const services = env.serviceWorker ?? env.navigator?.serviceWorker;
+  const controller = services?.controller;
+  const assertCurrent = () => {
+    if (services?.controller !== controller ||
+        (controller && controller.scriptURL !== new URL('sw.js?v=' + build.shell_hash, env.location.href).href)) {
+      throw stale();
+    }
+  };
+  try {
+    assertCurrent();
+    const url = new URL('build-info.json', env.location.href);
+    url.searchParams.set('check', globalThis.crypto.randomUUID());
+    const [info, stamp] = await Promise.all([
+      env.fetch(url.href, {
+        cache:'no-store', credentials:'omit', redirect:'error', referrerPolicy:'no-referrer',
+        signal:globalThis.AbortSignal.timeout(6000),
+      }).then(response => response.status === 200 ? response.json() : null),
+      controller ? workerStamp(controller) : null,
+    ]);
+    if (build.dirty !== false || !/^[0-9a-f]{12}$/.test(build.shell_hash) ||
+        ['commit','wallet_commit','protocol_version','shell_hash','release','dirty'].some(key => info?.[key] !== build[key]) ||
+        (controller && stamp !== build.shell_hash)) throw stale();
+    assertCurrent();
+    return assertCurrent;
+  } catch {
+    throw stale();
+  }
+}

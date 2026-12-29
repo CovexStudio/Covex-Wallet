@@ -19,9 +19,10 @@
 // refresh stays in the wallet until the user confirms Log out. Keys never leave the device.
 
 import { setExplorerLink } from '../../frontend/src/wallet/core/explorer.js';
+import { APPROVAL_DECISION_TIMEOUT_MS } from '../../frontend/src/wallet/ext/approvalContract.js';
 import { createSessionKeyring, VAULT_STORE_KEY, UNLOCK_SESSION_KEY } from '../../frontend/src/wallet/ext/sessionKeyring.js';
 import { createVaultRoster, MAX_WALLETS, ROSTER_STORE_KEY } from '../../frontend/src/wallet/ext/vaultRoster.js';
-import { startConnectSurface } from './connect.js';
+import { startConnectSurface, walletBuild, verifyWalletBuild } from './connect.js';
 import { createAccountActions } from './walletAccountsUi.js';
 import { mountAppearance } from './walletAppearance.js';
 import { mountWalletExtras } from './walletExtras.js';
@@ -29,12 +30,12 @@ import { mountWalletFold } from './walletFold.js';
 import { markRequestModeEarly } from './requestMode.js';
 import {
   fetchAddressBalanceSompi,
-  fetchAddressUtxos,
+  readSpendUtxos,
+  assertRecentSpend,
   generateWalletMnemonic,
-  sompiToKas,
 } from '../../frontend/src/wallet/core/index.js';
 import { isValidMnemonic } from '../../frontend/src/wallet/core/derivation.js';
-import { covenantClaimFeeSompi, sendFeeSompi } from '../../frontend/src/wallet/core/feeMass.js';
+import { feeBasis, sendFeeSompi } from '../../frontend/src/wallet/core/feeMass.js';
 import {
   assertSendPreviewUnchanged,
   hostedInputKey,
@@ -444,6 +445,7 @@ async function refresh({ state: knownState = null, focusScreen = null, preserveE
   if (!preserveError) clearError();
   try {
     const state = knownState || await kr.getState();
+    dapp?.setReceiptAccount(state);
     if (!state.hasVault) {
       stopBalancePoll();
       resetBalanceView('');
@@ -551,6 +553,8 @@ let lastBalanceSompi = null;
 // is cleared when the address changes, and a read for any other address is dropped.
 let balanceAddress = '';
 let balanceToken = 0;
+let coinVersion = 0;
+let claimVersion = 0;
 
 function resetBalanceView(address) {
   balanceAddress = String(address || '');
@@ -574,6 +578,14 @@ function resetBalanceView(address) {
   $('address').removeAttribute('title');
   setReceiveAddress('');
   resetSend();
+  claimVersion++;
+  $('cov-form').reset();
+  $('cov-preimage-wrap').style.display = '';
+  paintCovenantScript();
+  coinVersion++;
+  $('coin-count').textContent = '…';
+  $('combine-coins').disabled = true;
+  if (balanceAddress && app.dataset.activeWalletView === 'tools') void loadCoinCount();
   $('cov-preview').replaceChildren();
   $('cov-preview').hidden = true;
   $('cov-form').hidden = false;
@@ -632,18 +644,9 @@ async function walletSpendUtxos(state, signal) {
   const s = state || await kr.getState();
   const addrs = await walletAddresses(s);
   const lists = await Promise.all(addrs.map(async a => {
-    const expected = outputScriptForAddress(a).scriptHex;
     const scriptKind = a === s.kip22Address && a !== s.address ? 'kip22' : 'p2pk';
-    const coins = await fetchAddressUtxos(a, 'mainnet', signal);
-    return coins.map(coin => {
-      // Invalid index and amount values from the API can be null. Never
-      // coerce them into output zero or spend another lock with this key.
-      if (!Number.isInteger(coin.index) || !/^[1-9]\d*$/.test(coin.amountSompi) ||
-          coin.reorged || (coin.scriptHex && coin.scriptHex !== expected)) {
-        throw new Error('The node returned an inconsistent coin. Refresh your balance before trying again.');
-      }
-      return { ...coin, scriptKind };
-    });
+    const coins = await readSpendUtxos(a, signal);
+    return coins.map(coin => ({ ...coin, scriptKind }));
   }));
   return lists.flat();
 }
@@ -1286,7 +1289,8 @@ async function prepareSend(maximum) {
       return coins;
     });
     if (!current()) return;
-    const amount = requested ?? maximumSpendableSompi(utxos, sendFeeSompi(utxos.length, 1, utxos.map(u => u.scriptKind || 'p2pk')));
+    const amount = requested ?? maximumSpendableSompi(utxos, sendFeeSompi(utxos.length, 1,
+      utxos.map(u => u.scriptKind || 'p2pk'), 0, [outputScriptForAddress(toAddress).scriptHex.length / 2]));
     const params = { utxos, toAddress, amountSompi: amount.toString() };
     const { preview } = kr.buildSend(params);
     if (maximum) {
@@ -1310,6 +1314,7 @@ $('send-max').onclick = () => prepareSend(true);
 $('send-form').onsubmit = ev => { ev.preventDefault(); void prepareSend(false); };
 
 function renderSendPreview(params, preview) {
+  const reviewedAt = Date.now();
   const token = sendVersion;
   const address = balanceAddress;
   const unchanged = () => token === sendVersion && address === balanceAddress &&
@@ -1342,6 +1347,7 @@ function renderSendPreview(params, preview) {
   row(technicalList, 'Inputs', String(preview.inputs.length));
   if (preview.outputs?.[1]) row(technicalList, 'Change address', preview.outputs[1].address);
   if (preview.foldedDustSompi !== '0') row(technicalList, 'Dust folded into fee', `${preview.foldedDustSompi} sompi`);
+  if (preview.feeQuote) row(technicalList, 'Estimated fee floor', feeBasis(preview.feeQuote, preview));
   technical.append(summary, technicalList);
   box.append(hero, dl, technical);
   const confirm = document.createElement('button');
@@ -1398,21 +1404,35 @@ function renderSendPreview(params, preview) {
       dapp.transactionJournal.assertReady();
       dapp.assertTopLevelApproval();
       const txid = await boundedWalletAction((signal, expiresAt) => dapp.transactionJournal.submit({
+        accountAddress:balanceAddress,
         intent,
         inputKey,
         // A storage lock can resolve after the UI timeout or a wallet switch.
         // Revoke permission before that late callback could touch the signer.
-        sign: () => kr.withCurrentWallet(() => {
-          if (signal.aborted || Date.now() >= expiresAt || !active() || !unchanged()) {
-            throw new Error('The payment review expired or changed. Review it again.');
+        sign: async () => {
+          assertRecentSpend(reviewedAt, Date.now(), APPROVAL_DECISION_TIMEOUT_MS);
+          const assertCurrentBuild = await verifyWalletBuild();
+          const state = await kr.getState();
+          if (!active() || state.locked || state.network !== 'mainnet' || state.address !== address) {
+            throw new Error('The active wallet changed. Review the payment again.');
           }
-          dapp.assertTopLevelApproval();
-          const rebuiltPreview = kr.buildSend(params).preview;
-          assertSendPreviewUnchanged(preview, rebuiltPreview);
-          signingStarted = true;
-          result.textContent = 'Signing and submitting to the node…';
-          return kr.confirmSend(params);
-        }),
+          const observedAt = Date.now();
+          const checked = { ...params, utxos: await walletSpendUtxos(state, signal) };
+          return kr.withCurrentWallet(() => {
+            assertCurrentBuild();
+            if (signal.aborted || Date.now() >= expiresAt || !active() || !unchanged()) {
+              throw new Error('The payment review expired or changed. Review it again.');
+            }
+            dapp.assertTopLevelApproval();
+            assertRecentSpend(reviewedAt, Date.now(), APPROVAL_DECISION_TIMEOUT_MS);
+            assertRecentSpend(observedAt);
+            const rebuiltPreview = kr.buildSend(checked).preview;
+            assertSendPreviewUnchanged(preview, rebuiltPreview);
+            signingStarted = true;
+            result.textContent = 'Signing and submitting to the node…';
+            return kr.confirmSend(checked);
+          });
+        },
       }), 45000);
       if (!active()) return;
       box.replaceChildren();
@@ -1433,6 +1453,7 @@ function renderSendPreview(params, preview) {
       // Do not turn a lost response into a second signature or a success.
       const uncertain = error?.outcomeUnknown || (error?.walletTimeout && signingStarted);
       const receipt = uncertain || error?.acceptedReceipt;
+      if (uncertain) result.dataset.level = 'unknown';
       result.textContent = uncertain
         ? 'Payment outcome unknown. Check Transaction recovery and the explorer before sending again.'
         : error?.acceptedReceipt ? 'An existing receipt matches this payment. Check Transaction recovery.'
@@ -1492,7 +1513,13 @@ function paintCovenantScript() {
 
 $('cov-redeem').addEventListener('input', paintCovenantScript);
 $('cov-kind').onchange = () => { $('cov-preimage-wrap').style.display = $('cov-kind').value === 'hashlock' ? '' : 'none'; };
+$('cov-form').addEventListener('input', () => {
+  claimVersion++;
+  $('cov-preview').replaceChildren();
+  $('cov-preview').hidden = true;
+});
 $('cov-form').onsubmit = async (ev) => {
+  const version = ++claimVersion;
   ev.preventDefault();
   clearError();
   try {
@@ -1506,16 +1533,10 @@ $('cov-form').onsubmit = async (ev) => {
     const preimageHex = kind === 'hashlock' ? $('cov-preimage').value.trim() : '';
     const toAddress = $('cov-dest').value.trim() || state.address;
     const covenantAddress = kr.covenantAddressFor(redeemHex);
-    const utxos = await fetchAddressUtxos(covenantAddress, 'mainnet');
-    if (!utxos.length) throw new Error(`No coins found at the covenant address ${covenantAddress}. Nothing to redeem.`);
-    // A claim's fee turns on its redeem script and sig-op count, both known here.
-    const claimFee = covenantClaimFeeSompi(
-      redeemHex.length / 2,
-      kind === 'htlc' ? 2 : 1,
-      27,
-      utxos.length || 1,
-    );
-    const input = { redeemHex, kind, preimageHex, toAddress, utxos, feeSompi: claimFee.toString() };
+    const utxos = await readSpendUtxos(covenantAddress);
+    if (version !== claimVersion || state.address !== balanceAddress) return;
+    if (!utxos.length) throw new Error('No coins found at the covenant address. Nothing to redeem.');
+    const input = { redeemHex, kind, preimageHex, toAddress, utxos };
     const { preview } = kr.covenantPreview(input);
     paintCovenantScript();
     renderCovPreview(input, preview);
@@ -1523,6 +1544,8 @@ $('cov-form').onsubmit = async (ev) => {
 };
 
 function renderCovPreview(input, preview) {
+  const reviewedAt = Date.now();
+  const version = claimVersion;
   const box = $('cov-preview');
   box.hidden = false;
   box.innerHTML = '';
@@ -1530,8 +1553,9 @@ function renderCovPreview(input, preview) {
   const row = (k, v) => { const dt = document.createElement('dt'); dt.textContent = k; const dd = document.createElement('dd'); dd.textContent = v; dl.append(dt, dd); };
   row('Covenant', preview.covenantAddress);
   row('Kind', preview.kind);
-  row('Claiming', `${sompiToKas(preview.amountSompi)} KAS from ${preview.utxoCount} UTXO(s)`);
-  row('Network fee', `${sompiToKas(preview.feeSompi)} KAS`);
+  row('Claiming', `${sompiInputValue(preview.amountSompi)} KAS from ${preview.utxoCount} UTXO(s)`);
+  row('Network fee', `${sompiInputValue(preview.feeSompi)} KAS`);
+  if (preview.feeQuote) row('Estimated fee floor', feeBasis(preview.feeQuote));
   row('To', preview.to);
   const described = describeLockingScript(input.redeemHex);
   row('Script', described.displayLine || described.title);
@@ -1541,6 +1565,7 @@ function renderCovPreview(input, preview) {
   confirm.textContent = 'Sign and broadcast the claim';
   box.append(confirm);
   confirm.onclick = async () => {
+    if (confirm.disabled || !confirm.isConnected || version !== claimVersion || box.hidden) return;
     clearError();
     confirm.disabled = true;
     try {
@@ -1554,11 +1579,29 @@ function renderCovPreview(input, preview) {
       dapp.transactionJournal.assertReady();
       dapp.assertTopLevelApproval();
       const txid = await dapp.transactionJournal.submit({
+        accountAddress:balanceAddress,
         intent,
         inputKey,
         operationType: 'covenant',
-        sign: () => kr.withCurrentWallet(() => kr.covenantRedeem(input)),
+        sign: async () => {
+          assertRecentSpend(reviewedAt, Date.now(), APPROVAL_DECISION_TIMEOUT_MS);
+          const assertCurrentBuild = await verifyWalletBuild();
+          const observedAt = Date.now();
+          const checked = { ...input, utxos: await readSpendUtxos(preview.covenantAddress) };
+          return kr.withCurrentWallet(() => {
+            assertCurrentBuild();
+            dapp.assertTopLevelApproval();
+            assertRecentSpend(reviewedAt, Date.now(), APPROVAL_DECISION_TIMEOUT_MS);
+            assertRecentSpend(observedAt);
+            if (!confirm.isConnected || box.hidden || claimVersion !== version ||
+                !preview.binding || kr.covenantPreview(checked).preview.binding !== preview.binding) {
+              throw new Error('The claim changed. Review it again before signing.');
+            }
+            return kr.covenantRedeem(checked);
+          });
+        },
       });
+      if (!confirm.isConnected || claimVersion !== version) return;
       box.innerHTML = '';
       finishedTx(box, 'Covenant claim submitted', txid);
     } catch (e) { confirm.disabled = !!e?.outcomeUnknown || !!e?.acceptedReceipt; showError(e); }
@@ -2013,14 +2056,21 @@ function renderConnectedSites() {
 
 // ── coins and build info ──────────────────────────────────────────────────────
 async function loadCoinCount() {
+  const request = ++coinVersion;
+  const address = balanceAddress;
+  const current = () => request === coinVersion && address === balanceAddress;
+  $('coin-count').textContent = 'Checking…';
+  $('combine-coins').disabled = true;
   try {
     const state = await kr.getState();
-    if (state.locked || !state.address) return;
+    if (!current()) return;
+    if (state.locked || !address || state.address !== address) throw new Error('Wallet changed.');
     const utxos = await walletSpendUtxos(state);
-    $('coin-count').textContent = utxos.length === 1 ? '1 coin' : `${utxos.length} coins`;
+    if (!current()) return;
+    $('coin-count').textContent = utxos.length === 1 ? '1 coin' : String(utxos.length) + ' coins';
     $('combine-coins').disabled = utxos.length < 2;
   } catch {
-    $('coin-count').textContent = 'Unavailable';
+    if (current()) $('coin-count').textContent = 'Unavailable';
   }
 }
 
@@ -2037,13 +2087,20 @@ $('combine-coins').onclick = async () => {
   } catch (error) { showError(error); }
 };
 
-void fetch('build-info.json', { cache: 'no-store' })
-  .then((res) => (res.ok ? res.json() : null))
-  .then((info) => {
-    const hash = String(info?.shell_hash || '');
-    $('wallet-build').textContent = /^[0-9a-f]{12}$/.test(hash) ? hash : 'Local build';
-  })
-  .catch(() => { $('wallet-build').textContent = 'Local build'; });
+// Display the identity embedded in this executing app. A fresh metadata
+// response alone cannot identify the bytes in an already-open window.
+$('wallet-build').textContent = walletBuild.release ? walletBuild.shell_hash : 'Local preview';
+if (walletBuild.release) {
+  void verifyWalletBuild().catch(() => {
+    $('wallet-build').textContent = 'Reload to verify';
+    // Setup can be open before the settings panel with the build stamp is available.
+    const notice = $('setup-build-status');
+    if (notice) {
+      notice.classList.add('warn');
+      notice.textContent = 'We could not verify this wallet version. Reload this page to check again before entering wallet information.';
+    }
+  });
+}
 
 // ── settings ──────────────────────────────────────────────────────────────────
 function syncAutolockSelect(minutes) {

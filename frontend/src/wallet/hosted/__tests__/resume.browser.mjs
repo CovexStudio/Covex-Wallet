@@ -61,6 +61,9 @@ for (const name of process.argv.length > 2 ? process.argv.slice(2) : ['chromium'
       if (url.origin === site && file === 'provider.js') return js(output[0].code);
       if (url.origin === site && url.pathname === '/chess/fixture') return route.fulfill({contentType:'text/html', body:host});
       if (url.origin === wallet && file === 'app.js') return js(mockApp);
+      if (url.origin === wallet && file === 'build-info.json' && route.request().method() === 'GET') {
+        return route.fulfill({ path:new URL(file, walletRoot).pathname, headers:{'Cache-Control':'no-store'} });
+      }
       if (url.origin === wallet && /^(?:index\.html|style\.css|manifest\.webmanifest|(?:fonts|icons)\/[\w.-]+)$/.test(file)) {
         return route.fulfill({path:new URL(file,walletRoot).pathname});
       }

@@ -3,12 +3,12 @@
 // state, collects input, and relays. Money-copy rule: every number the user must see
 // before a signature exists is shown on the preview, in KAS and in sompi.
 
+import { feeBasis } from '../../../frontend/src/wallet/core/feeMass.js';
 import { setExplorerLink } from '../../../frontend/src/wallet/core/explorer.js';
 import { POPUP_MESSAGES, makeRequest } from '../../../frontend/src/wallet/ext/messages.js';
 import { messageOptions } from '../../../frontend/src/wallet/core/signMessage.js';
 import { APPROVAL_STORE_KEY, approvalRemainingMs } from '../../../frontend/src/wallet/ext/approvalContract.js';
-import { fetchAddressBalanceSompi, fetchAddressUtxos, addressFromScriptHex } from '../../../frontend/src/wallet/core/index.js';
-import { covenantClaimFeeSompi } from '../../../frontend/src/wallet/core/feeMass.js';
+import { fetchAddressBalanceSompi, readSpendUtxos, addressFromScriptHex } from '../../../frontend/src/wallet/core/index.js';
 import { sighashWords } from '../../../frontend/src/wallet/core/sighash.js';
 import { parseSafeJsonTx } from '../../../frontend/src/wallet/ext/signPskt.js';
 
@@ -33,6 +33,13 @@ async function boundedReply(operation, message, ms = 10000) {
       new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(message)), ms); }),
     ]);
   } finally { clearTimeout(timer); }
+}
+
+async function refreshSpend(params, address) {
+  const observedAt = Date.now();
+  const utxos = await readSpendUtxos(address);
+  if (!utxos.length) throw new Error('The reviewed coins are no longer available. Review the transaction again.');
+  return { ...params, utxos, observedAt };
 }
 
 function readState() {
@@ -115,6 +122,7 @@ function showTransaction(detail, { summary, digests }, payload) {
   detailLine(totals, 'Total input', exactKas(summary.totalInSompi));
   detailLine(totals, 'Total output', exactKas(summary.totalOutSompi));
   detailLine(totals, 'Network fee', exactKas(summary.feeSompi));
+  if (summary.feeQuote) detailLine(totals, 'Estimated fee floor', feeBasis(summary.feeQuote));
   add(detail, 'p', 'Totals use amounts from the app for all inputs. Check the original coins. The app can use your signature to submit this transaction.', 'muted');
   add(detail, 'h3', 'Recipients');
   summary.outputs.forEach((output, index) => {
@@ -172,10 +180,14 @@ async function refresh(passive = false) {
     }
     if (!passive || changed || operations !== displayedOperations) {
       displayedOperations = operations;
-      renderWalletOperations(state.walletOperations || []);
+      renderWalletOperations(state.walletOperations || [], state.hasUnresolvedPayment);
     }
     if (passive && !changed) return;
     if (changed && displayedAccount) {
+      claimVersion++;
+      $('send-form').reset();
+      $('covenant-form').reset();
+      $('cov-preimage-wrap').style.display = '';
       for (const id of ['send-preview', 'cov-preview']) {
         const preview = $(id);
         if (preview) { preview.replaceChildren(); preview.hidden = true; }
@@ -283,10 +295,12 @@ function renderPending(items, state) {
     // Snapshot the account and exact payload displayed on this card.
     // The worker still independently checks the grant, deadline and digests.
     const expected = JSON.stringify(item);
-    const confirm = async action => {
+    const confirm = async (action, prepare) => {
       if (!active() || yes.disabled) return;
       yes.disabled = true;
       try {
+        const checked = prepare ? await prepare() : undefined;
+        if (!active()) return;
         const current = await readState();
         if (!active()) return;
         const same = currentRequests(current).some(candidate => JSON.stringify(candidate) === expected);
@@ -295,7 +309,7 @@ function renderPending(items, state) {
           throw new Error('The active wallet account or request changed. Review the current request again.');
         }
         no.disabled = true;
-        await boundedReply(action(), 'The decision was sent but its result is unknown. Check the wallet before trying again.', 30000);
+        await boundedReply(action(checked), 'The decision was sent but its result is unknown. Check the wallet before trying again.', 30000);
       } catch (error) {
         if (div.isConnected) {
           // A lost response after dispatch cannot prove approval failed.
@@ -314,7 +328,7 @@ function renderPending(items, state) {
           ? 'The payment was accepted after the wallet background restarted.'
           : recoveredSend.state === 'unknown'
             ? 'The payment outcome is unknown. Do not create another payment until you check this transaction.'
-            : 'The wallet is recovering the exact signed payment after its background restarted.'
+            : 'Open transaction status to review this earlier payment. Nothing will be sent automatically.'
         : 'The browser restarted the wallet background. This request cannot be approved or signed.';
       const detail = document.createElement('p');
       detail.className = 'small';
@@ -411,14 +425,14 @@ function renderPending(items, state) {
       detail.textContent = 'Preparing preview…';
       yes.textContent = 'Sign and broadcast';
       div.append(detail);
-      boundedReply(fetchAddressUtxos(state.address, 'mainnet'), 'Payment lookup expired.').then(async utxos => {
+      boundedReply(readSpendUtxos(state.address), 'Payment lookup expired.').then(async utxos => {
         if (!active()) return;
         const params = {
           utxos,
           toAddress: item.payload.toAddress,
           amountSompi: item.payload.sompi,
         };
-        const { preview } = await boundedReply(call(POPUP_MESSAGES.BUILD_SEND, params), 'Payment preview expired.');
+        const { preview, reviewId } = await boundedReply(call(POPUP_MESSAGES.BUILD_SEND, {...params, approvalId:item.id}), 'Payment preview expired.');
         if (!active()) return;
         const current = await readState();
         if (!active()) return;
@@ -429,11 +443,15 @@ function renderPending(items, state) {
         detail.textContent = '';
         detailLine(detail, 'Amount', exactKas(preview.amountSompi));
         detailLine(detail, 'Recipient', preview.to, true);
-        detailLine(detail, 'Network fee', exactKas(preview.feeSompi));
+        detailLine(detail, 'Network fee', exactKas(preview.totalFeeSompi));
+        if (preview.feeQuote) detailLine(detail, 'Estimated fee floor', feeBasis(preview.feeQuote, preview));
         detailLine(detail, 'Change back', exactKas(preview.changeSompi));
         if (preview.foldedDustSompi !== '0') detailLine(detail, 'Dust folded into fee', exactKas(preview.foldedDustSompi));
         yes.disabled = false;
-        yes.onclick = () => confirm(() => settleSend(item, params));
+        yes.onclick = () => confirm(
+          checked => settleSend(item, checked),
+          () => refreshSpend({...params,reviewId}, state.address),
+        );
       }).catch(e => {
         if (!active()) return;
         detail.className = 'error';
@@ -474,10 +492,13 @@ function renderPending(items, state) {
   updateDeadlines();
 }
 
-function renderWalletOperations(items) {
+function renderWalletOperations(items, hasUnresolvedPayment) {
   const box = $('wallet-activity');
   box.innerHTML = '';
-  box.hidden = items.length === 0;
+  box.hidden = items.length === 0 && !hasUnresolvedPayment;
+  if (hasUnresolvedPayment) {
+    add(box, 'p', 'A payment needs a status check. Unlock the original wallet before sending again.', 'warn');
+  }
   if (items.length === 0) return;
   const title = document.createElement('h2');
   title.textContent = 'Transaction status';
@@ -493,17 +514,19 @@ function renderWalletOperations(items) {
       : item.kind === 'dapp-send' ? 'Site send' : 'Send';
     const stateLabel = item.state === 'accepted' ? 'accepted'
       : item.state === 'unknown' ? 'outcome unknown'
-        : item.state === 'rejected' ? 'rejected' : 'reconciling';
+        : item.state === 'rejected' ? 'rejected' : item.state === 'interrupted' ? 'not submitted' : 'in progress';
     heading.textContent = `${action}: ${stateLabel}`;
     const detail = document.createElement('p');
     detail.className = 'small';
     detail.textContent = item.state === 'accepted'
       ? 'The node accepted this transaction. Keep this receipt until you have checked it.'
       : item.state === 'unknown'
-        ? 'Do not repeat this payment. Check its transaction ID first. A missing explorer entry does not prove a failure.'
+        ? 'Do not repeat this payment. Checking status shares only the transaction ID with the public Kaspa index. A missing entry does not prove failure.'
         : item.state === 'rejected'
           ? (item.error || 'The node rejected this transaction.')
-          : 'The wallet is recovering the exact signed transaction. Do not create another payment.';
+          : item.state === 'interrupted'
+            ? 'The payment stopped before submission. You can clear this receipt and review a new payment.'
+            : 'Waiting for a response. Do not create another payment.';
     const txid = document.createElement('code');
     txid.className = 'txid';
     txid.textContent = item.txid;
@@ -514,13 +537,14 @@ function renderWalletOperations(items) {
     explorer.textContent = 'Check on explorer';
     row.append(explorer);
     if (!['signed', 'broadcasting'].includes(item.state)) {
+      const needsLookup = item.state === 'unknown';
       const dismiss = document.createElement('button');
       dismiss.className = 'ghost';
-      dismiss.textContent = item.state === 'unknown' ? 'I checked - clear record' : 'I checked - clear receipt';
+      dismiss.textContent = needsLookup ? 'Check status' : 'I checked - clear receipt';
       dismiss.onclick = async () => {
         dismiss.disabled = true;
         try {
-          await call(POPUP_MESSAGES.DISMISS_SEND_OPERATION, { id: item.id });
+          await call(needsLookup ? POPUP_MESSAGES.CHECK_SEND_OPERATION : POPUP_MESSAGES.DISMISS_SEND_OPERATION, { id: item.id });
           await refresh();
         } catch (error) {
           dismiss.disabled = false;
@@ -530,6 +554,7 @@ function renderWalletOperations(items) {
       row.append(dismiss);
     }
     card.append(heading);
+    if (item.unassigned) add(card, 'p', 'Older receipt. The original account was not recorded.', 'warn');
     if (item.kind === 'dapp-send') {
       const origin = document.createElement('p');
       origin.className = 'small';
@@ -557,7 +582,7 @@ async function settle(item, approved) {
 
 async function settleSend(item, params) {
   clearError();
-  // The worker signs, stores the exact signed body + deterministic txid, broadcasts, and
+  // The worker signs, stores a public receipt, submits the signed body once, and
   // settles the page as one recoverable operation. Popup closure cannot split those steps.
   await call(POPUP_MESSAGES.CONFIRM_PENDING_SEND, { id: item.id, params });
   refresh();
@@ -615,24 +640,28 @@ $('copy-addr').onclick = async () => {
 };
 
 // ── send (wallet-initiated) ─────────────────────────────────────────────────
+$('send-form').addEventListener('input', () => {
+  $('send-preview').replaceChildren();
+  $('send-preview').hidden = true;
+});
 $('send-form').onsubmit = async (ev) => {
   ev.preventDefault();
   clearError();
   try {
     const state = await call(POPUP_MESSAGES.GET_STATE, {});
     const amount = kasToSompi($('send-amount').value);
-    const utxos = await fetchAddressUtxos(state.address, 'mainnet');
+    const utxos = await readSpendUtxos(state.address);
     const params = {
       utxos,
       toAddress: $('send-to').value.trim(),
       amountSompi: amount.toString(),
     };
-    const { preview } = await call(POPUP_MESSAGES.BUILD_SEND, params);
-    renderSendPreview(params, preview);
+    const { preview, reviewId } = await call(POPUP_MESSAGES.BUILD_SEND, params);
+    renderSendPreview({...params,reviewId}, preview, state.address);
   } catch (e) { showError(e); }
 };
 
-function renderSendPreview(params, preview) {
+function renderSendPreview(params, preview, address) {
   const box = $('send-preview');
   box.hidden = false;
   box.innerHTML = '';
@@ -644,7 +673,8 @@ function renderSendPreview(params, preview) {
   };
   row('To', preview.to);
   row('Amount', exactKas(preview.amountSompi));
-  row('Network fee', exactKas(preview.feeSompi));
+  row('Network fee', exactKas(preview.totalFeeSompi));
+  if (preview.feeQuote) row('Estimated fee floor', feeBasis(preview.feeQuote, preview));
   row('Change back', exactKas(preview.changeSompi));
   if (preview.foldedDustSompi !== '0') {
     row('Dust folded into fee', `${preview.foldedDustSompi} sompi`);
@@ -658,14 +688,21 @@ function renderSendPreview(params, preview) {
   cancel.textContent = 'Cancel';
   box.append(confirm, cancel);
 
-  cancel.onclick = () => { box.hidden = true; };
+  cancel.onclick = () => { box.hidden = true; box.replaceChildren(); };
   confirm.onclick = async () => {
+    if (confirm.disabled || !confirm.isConnected || box.hidden) return;
     clearError();
-    confirm.disabled = true; // one broadcast per preview: guards the double-click double-spend
+    cancel.disabled = true;
+    confirm.disabled = true;
     try {
-      // Signing, durable journaling, and broadcast all run in the worker. The journal is
-      // written before network I/O and survives popup closure and browser restart.
-      const { txid } = await call(POPUP_MESSAGES.CONFIRM_SEND, params);
+      const checked = await refreshSpend(params, address);
+      if (!confirm.isConnected || box.hidden) return;
+      if ($('send-to').value.trim() !== params.toAddress ||
+          kasToSompi($('send-amount').value).toString() !== params.amountSompi) {
+        throw new Error('Payment changed. Review it again.');
+      }
+      const { txid } = await call(POPUP_MESSAGES.CONFIRM_SEND, checked);
+      if (!confirm.isConnected || box.hidden) return;
       box.innerHTML = '';
       const done = document.createElement('p');
       done.textContent = `Broadcast accepted: ${txid}`;
@@ -676,8 +713,10 @@ function renderSendPreview(params, preview) {
       const state = await call(POPUP_MESSAGES.GET_STATE, {});
       loadBalance(state.address);
     } catch (e) {
-      confirm.disabled = false;
+      box.replaceChildren();
+      box.hidden = true;
       showError(e);
+      void refresh(true);
     }
   };
 }
@@ -686,7 +725,14 @@ function renderSendPreview(params, preview) {
 $('cov-kind').onchange = () => {
   $('cov-preimage-wrap').style.display = $('cov-kind').value === 'hashlock' ? '' : 'none';
 };
+let claimVersion = 0;
+$('covenant-form').addEventListener('input', () => {
+  claimVersion++;
+  $('cov-preview').replaceChildren();
+  $('cov-preview').hidden = true;
+});
 $('covenant-form').onsubmit = async (ev) => {
+  const version = ++claimVersion;
   ev.preventDefault();
   clearError();
   try {
@@ -698,7 +744,7 @@ $('covenant-form').onsubmit = async (ev) => {
     // Derive the covenant's own P2SH address from the redeem (no UTXOs needed), then
     // fetch the coins locked there, then preview the claim over them.
     const { covenantAddress } = await call(POPUP_MESSAGES.COVENANT_ADDRESS, { redeemHex });
-    const utxos = await fetchAddressUtxos(covenantAddress, 'mainnet');
+    const utxos = await readSpendUtxos(covenantAddress);
     if (!utxos.length) throw new Error(`No UTXOs found at the covenant address ${covenantAddress}. Nothing to redeem.`);
     const input = {
       redeemHex,
@@ -706,10 +752,9 @@ $('covenant-form').onsubmit = async (ev) => {
       preimageHex,
       toAddress,
       utxos,
-      feeSompi: covenantClaimFeeSompi(redeemHex.length / 2, 1, 27, utxos.length || 1).toString(),
     };
-    const { preview } = await call(POPUP_MESSAGES.COVENANT_PREVIEW, input);
-    renderCovenantPreview(input, preview);
+    const { preview, reviewId } = await call(POPUP_MESSAGES.COVENANT_PREVIEW, input);
+    if (version === claimVersion) renderCovenantPreview({...input,reviewId}, preview);
   } catch (e) { showError(e); }
 };
 
@@ -724,6 +769,7 @@ function renderCovenantPreview(input, preview) {
   row('Claiming', exactKas(preview.amountSompi));
   row('Inputs', preview.utxoCount);
   row('Network fee', exactKas(preview.feeSompi));
+  if (preview.feeQuote) row('Estimated fee floor', feeBasis(preview.feeQuote));
   row('To', preview.to);
   box.append(dl);
   const confirm = document.createElement('button');
@@ -731,17 +777,25 @@ function renderCovenantPreview(input, preview) {
   confirm.textContent = 'Sign and broadcast the claim';
   box.append(confirm);
   confirm.onclick = async () => {
+    if (confirm.disabled || !confirm.isConnected || box.hidden) return;
     clearError();
     confirm.disabled = true;
     try {
-      const { txid } = await call(POPUP_MESSAGES.COVENANT_REDEEM, input);
+      const checked = await refreshSpend(input, preview.covenantAddress);
+      if (!confirm.isConnected || box.hidden) return;
+      const { txid } = await call(POPUP_MESSAGES.COVENANT_REDEEM, checked);
+      if (!confirm.isConnected || box.hidden) return;
       box.innerHTML = '';
       const done = document.createElement('p');
       done.textContent = `Claim broadcast accepted: ${txid}`;
       const link = document.createElement('a');
       setExplorerLink(link, 'transaction', txid, 'mainnet'); link.textContent = 'View on the explorer';
       box.append(done, link);
-    } catch (e) { confirm.disabled = false; showError(e); }
+    } catch (e) {
+      if (confirm.isConnected) { box.replaceChildren(); box.hidden = true; }
+      showError(e);
+      void refresh(true);
+    }
   };
 }
 

@@ -1744,6 +1744,7 @@ async function boundedRpc(operation, ms, signal) {
 }
 
 export async function broadcast(signedTx, networkId, opts = {}) {
+  const accountAddress = opts.accountAddress;
   if (!BROADCAST_NETWORKS.includes(networkId)) {
     throw new Error(`broadcast: unsupported networkId '${networkId}' (expected one of ${BROADCAST_NETWORKS.join(', ')})`);
   }
@@ -1753,16 +1754,17 @@ export async function broadcast(signedTx, networkId, opts = {}) {
   const endpoints = restBroadcastEndpoints(opts);
   if (endpoints.length) {
     return broadcastTransaction(rest, {
-      endpoints, fetchImpl: opts.fetchImpl, signal: opts.signal,
+      endpoints, fetchImpl: opts.fetchImpl, signal: opts.signal, accountAddress,
       timeoutMs: opts.timeoutMs ?? REST_BROADCAST_TIMEOUT_MS,
     });
   }
 
   // Explicit direct-node mode. Only connection failures may try another node.
-  const { pendingChain } = await import('../../wallet/core/pendingChain.js');
+  const { beforeDispatchError, consistentSubmission, pendingChain } = await import('../../wallet/core/pendingChain.js');
   const id = transactionIdFor(rest);
   return pendingChain.submit(id, rest.transaction, async () => {
-    const { RpcClient, Resolver } = await boundedRpc(loadWasm, 15000, opts.signal);
+    const { RpcClient, Resolver } = await boundedRpc(loadWasm, 15000, opts.signal)
+      .catch(error => { throw beforeDispatchError(error); });
     const pinned = [...(opts.nodeUrls || []), opts.nodeUrl].filter(Boolean).slice(0, 4);
     const makers = pinned.map(url => () => new RpcClient({ url, networkId }));
     makers.push(() => new RpcClient({ resolver: new Resolver(), networkId }));
@@ -1784,8 +1786,9 @@ export async function broadcast(signedTx, networkId, opts = {}) {
         submitted = true;
         const res = await boundedRpc(() => rpc.submitTransaction({ transaction: signedTx, allowOrphan: false }),
           REST_BROADCAST_TIMEOUT_MS, opts.signal);
-        if (res?.error || res?.accepted === false || res?.submitted === false ||
-            String(res?.transactionId ?? res?.txId ?? res).toLowerCase() !== id) throw new Error('Unconfirmed submission.');
+        const received = res?.transactionId ?? res?.txId ?? res;
+        if (typeof received !== 'string' || received.toLowerCase() !== id ||
+            (typeof res === 'object' && !consistentSubmission(res, id))) throw new Error('Unconfirmed submission.');
         return id;
       } catch {
         if (submitted) {
@@ -1794,13 +1797,13 @@ export async function broadcast(signedTx, networkId, opts = {}) {
           err.txid = id;
           throw err;
         }
-        opts.signal?.throwIfAborted();
+        if (opts.signal?.aborted) throw beforeDispatchError(opts.signal.reason);
       } finally {
         if (rpc) await boundedRpc(() => rpc.disconnect(), 1000).catch(() => {});
       }
     }
-    throw new Error('No synchronized mainnet node answered. Nothing was sent. You can use Sign & export.');
-  });
+    throw beforeDispatchError(new Error('No synchronized mainnet node answered. Nothing was sent. You can use Sign & export.'));
+  }, accountAddress);
 }
 
 /**

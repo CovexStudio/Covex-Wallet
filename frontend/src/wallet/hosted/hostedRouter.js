@@ -17,6 +17,7 @@
 //
 // PURE, so vitest grades it: no window, no DOM, no postMessage. The page wires it to those.
 
+import { reviewSnapshot } from '../ext/approvalContract.js';
 import { PAGE_MESSAGES } from '../ext/messages.js';
 import { isAllowedSiteOrigin, normalizeOrigin } from './protocol.js';
 import { decodeKaspaAddress } from '../../lib/multiparty/kaspaAddress.js';
@@ -210,7 +211,7 @@ export function createHostedRouter(cfg) {
       const deadline = Math.min(createdAt + budget, review?.deadline ?? Infinity);
       if (deadline <= createdAt) throw new Error('The review has expired. Start a new request.');
       const pendingItem = {
-        id, kind, origin, payload, boundAccount, connectionSnapshot, authorizationSnapshot,
+        id, kind, origin, payload: Object.freeze(payload), boundAccount, connectionSnapshot, authorizationSnapshot,
         via: via === 'link' ? 'link' : 'message',
         resolve, reject, createdAt, deadline, review,
       };
@@ -227,6 +228,8 @@ export function createHostedRouter(cfg) {
   async function runApprovalBoundary(id, action, markSignatureStarted) {
     const item = requireCurrent(id);
     if (item.kind === HOSTED_APPROVAL_KINDS.CONNECT) return action(null);
+    const verifyController = markSignatureStarted && cfg.verifyBuild ? await cfg.verifyBuild() : null;
+    requireCurrent(id);
     if (item.review && markSignatureStarted) {
       if (item.checking || item.signatureStarted) throw new Error('This review is already being processed.');
       item.checking = true;
@@ -244,7 +247,15 @@ export function createHostedRouter(cfg) {
         expire(item, error);
         throw error;
       }
-      if (markSignatureStarted && item.review && item.signatureStarted) throw new Error('Signature already requested.');
+      if (markSignatureStarted) {
+        if (item.used) throw new Error('This review has already been used.');
+        // A send confirmation may await the journal lock after the UI timeout
+        // has been disarmed. A timer suspension cannot extend signing consent.
+        const time = now();
+        if (time < item.createdAt || time >= item.deadline) throw new Error('Payment review expired. Review it again.');
+        verifyController?.();
+        item.used = true;
+      }
     };
     return withOriginAuthorization(item.origin, async () => {
       requireCurrent(id);
@@ -418,7 +429,7 @@ export function createHostedRouter(cfg) {
     if (!originPermitted(origin)) {
       throw new Error(`${origin || 'This site'} is not allowed to connect to Covex Wallet.`);
     }
-    const p = payload || {};
+    const p = reviewSnapshot(payload || {});
     const requestEpoch = authorizationEpoch(origin);
     switch (type) {
       case PAGE_MESSAGES.GET_NETWORK:

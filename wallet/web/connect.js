@@ -15,6 +15,9 @@
 // The wallet stays fully usable as a normal wallet while a site is connected; the request card
 // appears over whatever screen is showing and disappears when it is answered.
 
+import { feeBasis } from '../../frontend/src/wallet/core/feeMass.js';
+import { readIndexedTransaction } from '../../frontend/src/wallet/core/indexedReceipt.js';
+import { boundedWalletAction } from './uiLogic.js';
 import { setExplorerLink } from '../../frontend/src/wallet/core/explorer.js';
 import { createHostedRouter } from '../../frontend/src/wallet/hosted/hostedRouter.js';
 import {
@@ -31,7 +34,7 @@ import {
 import { PAGE_MESSAGES, PROVIDER_EVENTS } from '../../frontend/src/wallet/ext/messages.js';
 import { createRequestFlow } from './requestMode.js';
 import { readUrlRequest, makeUrlResponse } from '../../frontend/src/wallet/hosted/returnUrl.js';
-import { fetchAddressBalanceSompi, fetchAddressUtxos, encodeKaspaAddress } from '../../frontend/src/wallet/core/index.js';
+import { fetchAddressBalanceSompi, readSpendUtxos, assertRecentSpend, encodeKaspaAddress } from '../../frontend/src/wallet/core/index.js';
 import { ADDRESS_VERSION } from '../../frontend/src/lib/multiparty/kaspaAddress.js';
 import { utxoPrefetchUsable } from '../../frontend/src/wallet/hosted/utxoPrefetch.js';
 import {
@@ -41,7 +44,7 @@ import {
 } from '../../frontend/src/wallet/hosted/sendJournal.js';
 import { describeLockingScript } from './scriptReadout.js';
 import { reviewSignRequest } from './requestReview.js';
-import { originTrust, sealLine, assertReviewedSigner, needsScriptReview } from './requestTrust.js';
+import { originTrust, sealLine, assertReviewedSigner, needsScriptReview, verifyHostedBuild } from './requestTrust.js';
 import { messageWords, messageDigest } from '../../frontend/src/wallet/core/signMessage.js';
 import { formatKas, middleTruncate } from './walletView.js';
 import { schnorrXonlyHexFromAddress } from '../../frontend/src/lib/multiparty/kaspaAddress.js';
@@ -116,6 +119,12 @@ export async function dismissHostedSendOperation(
  * @param {object} deps.keyring   - the page's createSessionKeyring instance
  * @param {() => void} deps.refresh - re-render the main wallet screens after a state change
  */
+export const walletBuild = Object.freeze({
+  ...globalThis.__COVEX_WALLET_IDENTITY__,
+  shell_hash: '__COVEX_WALLET_SHELL__',
+});
+export const verifyWalletBuild = () => verifyHostedBuild(walletBuild);
+
 export function startConnectSurface({ keyring, refresh, accounts = null }) {
   // WHO ARE WE ANSWERING? The window that sent the last accepted message - NOT window.opener.
   //
@@ -145,6 +154,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
   const router = createHostedRouter({
     keyring,
     allowedOrigins: ALLOWED_SITE_ORIGINS,
+    verifyBuild: verifyWalletBuild,
     allowHttpsOrigins: true,
     fetchBalanceSompi: (address) => fetchAddressBalanceSompi(address, 'mainnet'),
     onPendingChange: renderPending,
@@ -174,6 +184,24 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
   // the router, hide the sheet during setup, and paint it again once the wallet is unlocked.
   let holdApprovalForSetup = false;
 
+  // A locked wallet must not reveal other accounts' payment details.
+  function walletAddresses(state) {
+    if (!state?.address || state.hasVault !== true || state.locked !== false || state.network !== 'mainnet') return new Set();
+    return new Set([state.address, state.receiveAddress, state.kip22Address, state.p2pkAddress]
+      .filter(Boolean).map(address => String(address).trim().toLowerCase()));
+  }
+
+  let receiptAccounts = new Set();
+  function setReceiptAccount(state) {
+    receiptAccounts = walletAddresses(state);
+    renderJournalSurfaces();
+  }
+
+  function ownsReceipt(operation) {
+    const owner = operation.operationType === 'covenant' ? operation.intent.toAddress : operation.intent.fromAddress;
+    return receiptAccounts.has(owner);
+  }
+
   function renderJournalSurfaces() {
     renderTransactionRecovery();
     renderRecentActivity();
@@ -196,18 +224,24 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       && document.body.classList.contains('approval-open');
     const requestWindow = typeof document !== 'undefined' && document.body
       && document.body.classList.contains('request-mode');
-    const shownOperations = requestWindow
-      ? journalStatus.operations.filter((operation) => operation.state !== 'accepted')
-      : journalStatus.operations;
+    const shownOperations = journalStatus.operations.filter(operation =>
+      ownsReceipt(operation) && (!requestWindow || operation.state !== 'accepted'));
+    const lockedNotice = !receiptAccounts.size && journalStatus.operations.some(operation => operation.state !== 'accepted');
     recoverySurface.textContent = '';
-    if (approvalOpen || (journalStatus.available && shownOperations.length === 0)) {
+    if (approvalOpen || (!lockedNotice && journalStatus.available && shownOperations.length === 0)) {
       recoverySurface.hidden = true;
       return;
     }
     recoverySurface.hidden = false;
     const heading = document.createElement('h2');
     heading.textContent = 'Transaction recovery';
+    heading.tabIndex = -1;
     recoverySurface.append(heading);
+    if (lockedNotice) {
+      const notice = document.createElement('p');
+      notice.textContent = 'Unlock the matching wallet to check an unfinished payment.';
+      recoverySurface.append(notice);
+    }
     if (!journalStatus.available) {
       const warning = document.createElement('p');
       warning.className = 'warn';
@@ -221,38 +255,69 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       const title = document.createElement('strong');
       title.textContent = operation.state === 'accepted' ? `${noun} accepted`
         : operation.state === 'unknown' ? `${noun} result unknown`
-        : operation.state === 'broadcasting' ? `Checking submitted ${noun.toLowerCase()}`
-        : `${noun} ready for recovery`;
+        : operation.state === 'interrupted' ? `${noun} interrupted`
+        : `${noun} in progress`;
       const detail = document.createElement('p');
+      detail.setAttribute('role','status');
       detail.textContent = operation.state === 'unknown'
-        ? 'Check the explorer before sending again.'
+        ? 'Do not send again. Checking shares this ID with the public Kaspa index.'
         : operation.state === 'accepted'
-          ? 'Accepted by the node. Keep or clear this receipt.'
-          : 'Replaying this signed transaction.';
+          ? 'Accepted. Keep this receipt until you verify settlement.'
+          : operation.state === 'interrupted'
+            ? 'The wallet stopped before sending. Clear this record to start a new review.'
+            : 'Waiting for a response. Do not send again.';
       const txid = document.createElement('code');
       txid.textContent = operation.txid;
-      const clear = document.createElement('button');
-      clear.type = 'button';
-      clear.className = 'ghost transaction-clear';
-      clear.textContent = operation.state === 'unknown' ? 'I checked - clear' : 'Clear receipt';
-      clear.onclick = async () => {
-        clear.disabled = true;
-        try {
-          await dismissHostedSendOperation(sendJournal, operation.id, window);
-        } catch {
-          renderTransactionRecovery();
-        }
-      };
       item.append(title, detail, txid);
       appendTransactionLink(item, operation.txid);
-      if (operation.state === 'accepted' || operation.state === 'unknown') item.append(clear);
+      if (operation.state === 'unknown') {
+        const check = document.createElement('button');
+        check.type = 'button';
+        check.className = 'primary transaction-clear';
+        check.textContent = 'Check transaction';
+        check.onclick = async () => {
+          if (check.disabled) return;
+          check.disabled = true;
+          detail.textContent = 'Checking the transaction and its inputs…';
+          try {
+            assertTopLevelWalletApproval(window);
+            await assertCurrentWalletOwns(operation);
+            const observed = await boundedWalletAction(signal =>
+              readIndexedTransaction(operation.txid, signal));
+            await assertCurrentWalletOwns(operation);
+            await sendJournal.reconcile(operation.id, observed);
+            recoverySurface.querySelector('h2')?.focus();
+          } catch {
+            detail.textContent = 'Still unresolved. Check your wallet history and try the lookup later. Do not send again.';
+            check.disabled = false;
+          }
+        };
+        item.append(check);
+      }
+      if (operation.state === 'accepted' || operation.state === 'interrupted') {
+        const clear = document.createElement('button');
+        clear.type = 'button';
+        clear.className = 'ghost transaction-clear';
+        clear.textContent = operation.state === 'accepted' ? 'Clear receipt' : 'Clear interrupted review';
+        clear.onclick = async () => {
+          clear.disabled = true;
+          try {
+            await assertCurrentWalletOwns(operation);
+            await dismissHostedSendOperation(sendJournal, operation.id, window);
+          } catch {
+            renderTransactionRecovery();
+          }
+        };
+        item.append(clear);
+      }
       recoverySurface.append(item);
     }
   }
 
   function renderRecentActivity() {
     if (!recentActivitySurface) return;
-    const { available, operations } = sendJournal.status();
+    const { available, operations: records } = sendJournal.status();
+    const operations = records.filter(ownsReceipt);
     recentActivitySurface.textContent = '';
     if (!available) {
       const unavailable = document.createElement('p');
@@ -410,7 +475,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
         return;
       }
       if (!contextError) showBar(origin);
-      replyTo({ ...makeReady(), reviewVersion: 1 });
+      replyTo({ ...makeReady(), reviewVersion: 1, build: walletBuild });
       return;
     }
     if (msg.kind !== HOSTED_KINDS.REQUEST) return;
@@ -1029,8 +1094,8 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
             approve.textContent = 'Payment result unknown';
             rejectUnknownSend(item, previous);
           } else {
-            approve.textContent = 'Recovering signed payment...';
-            settleRecoveredSend(item, previous);
+            approve.textContent = 'Check Transaction recovery';
+            approve.disabled = true;
           }
           if (accounts && typeof accounts.buildChooser === 'function' && !detailBox.querySelector('.acct-chooser')) {
             try { detailBox.append(accounts.buildChooser({ item, state })); } catch { /* the card still works without it */ }
@@ -1124,10 +1189,10 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     const note = document.createElement('p');
     note.className = operation.state === 'unknown' ? 'warn' : 'review-seal';
     note.textContent = operation.state === 'unknown'
-      ? 'This payment may already have been accepted. Covex Wallet will not sign another matching payment until you check the explorer and explicitly clear this record.'
+      ? 'This payment may have been accepted. Check its status in Transaction recovery before a new review.'
       : operation.state === 'accepted'
         ? 'A matching payment was already accepted. Choose whether to return its saved receipt or clear it and review a new payment.'
-        : 'A signed copy of this payment is already in durable recovery. Covex Wallet is checking that exact transaction without signing a replacement.';
+        : 'An earlier review stopped. Close this request and check Transaction recovery in your wallet.';
     const txid = document.createElement('code');
     txid.className = 'operation-txid';
     txid.textContent = operation.txid;
@@ -1137,9 +1202,8 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
 
   async function assertCurrentWalletOwns(operation) {
     const state = await keyring.getState();
-    const current = String(state.address || '').trim().toLowerCase();
-    const recorded = String(operation?.intent?.fromAddress || '').trim().toLowerCase();
-    if (state.locked || !current || !recorded || current !== recorded) {
+    const recorded = operation.operationType === 'covenant' ? operation.intent.toAddress : operation.intent.fromAddress;
+    if (!recorded || !walletAddresses(state).has(recorded)) {
       const error = new Error('This saved transaction belongs to a different or locked wallet. Unlock the matching wallet before using its receipt.');
       error.senderMismatch = true;
       throw error;
@@ -1165,44 +1229,31 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     rebuild.className = 'ghost receipt-choice';
     rebuild.textContent = 'Clear receipt and review new payment';
     rebuild.onclick = async () => {
+      if (!rebuild.isConnected || rebuild.disabled || approve.disabled) return;
       rebuild.disabled = true;
+      approve.disabled = true;
       try {
+        // Clearing the duplicate-payment guard is an account action too.
+        // Recheck the live vault and the requesting site's authorization.
+        await assertCurrentWalletOwns(operation);
+        await router.assertApprovalCurrent(item.id);
+        if (!rebuild.isConnected) return;
         await dismissHostedSendOperation(sendJournal, operation.id, window);
         utxoPrefetch.delete(item.id);
         renderPending();
       } catch (error) {
         rebuild.disabled = false;
+        approve.disabled = false;
+        box.querySelector('[data-receipt-error]')?.remove();
         const warning = document.createElement('p');
         warning.className = 'warn';
+        warning.dataset.receiptError = 'true';
+        warning.setAttribute('role','alert');
         warning.textContent = error.message;
         box.append(warning);
       }
     };
     box.append(rebuild);
-  }
-
-  function settleRecoveredSend(item, operation) {
-    if (replaySettlements.has(item.id)) return;
-    replaySettlements.add(item.id);
-    void (async () => {
-      await assertCurrentWalletOwns(operation);
-      await router.assertApprovalCurrent(item.id);
-      router.beginSendApproval(item.id);
-      return sendJournal.resume(operation);
-    })().then(async (txid) => {
-      if (router.pendingList().some((pending) => pending.id === item.id)) {
-        await router.settleApproval(item.id, true, txid);
-        refresh();
-      }
-    }).catch(async (error) => {
-      if (error?.outcomeUnknown && router.pendingList().some((pending) => pending.id === item.id)) {
-        await router.rejectApproval(item.id, error);
-        refresh();
-        return;
-      }
-      sendNotices.set(item.id, String(error?.message || error));
-      if (router.pendingList().some((pending) => pending.id === item.id)) renderPending();
-    }).finally(() => replaySettlements.delete(item.id));
   }
 
   function rejectUnknownSend(item, operation) {
@@ -1382,6 +1433,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     row(accounting, 'Selected input total', exactKas(preview.totalInSompi));
     row(accounting, 'Change back', exactKas(preview.changeSompi));
     row(accounting, 'Folded dust', exactKas(preview.foldedDustSompi));
+    if (preview.feeQuote) row(accounting, 'Estimated fee floor', feeBasis(preview.feeQuote, preview));
     technical.append(summary, accounting);
     preview.inputs.forEach((input, index) => {
       technical.append(reviewBlock('tx-input', `Selected input ${index + 1}`, [
@@ -1425,8 +1477,8 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
         approve.textContent = 'Payment result unknown';
         rejectUnknownSend(item, previous);
       } else {
-        approve.textContent = 'Recovering signed payment...';
-        settleRecoveredSend(item, previous);
+        approve.textContent = 'Check Transaction recovery';
+        approve.disabled = true;
       }
       return;
     }
@@ -1441,26 +1493,14 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       return;
     }
 
-    // START THE UTXO READ NOW, not on the click. The coins to spend come from a public REST
-    // index, and that round trip used to sit between "the user pressed Approve" and anything
-    // happening - dead time in the one place a person is watching, on a request that could have
-    // been in flight the whole time the card was being read. Kicked off here it is almost
-    // always already resolved by the time Approve is pressed.
-    //
-    // The result is NOT trusted to stay fresh forever and the promise is NOT allowed to become
-    // an unhandled rejection: both arms of .then park the outcome as a value, and the click
-    // re-reads if the prefetch failed or if the card has sat long enough for the set to move.
-    // Keyed by request id so the re-renders this card gets for free (renderPending re-runs on
-    // every wallet state change) reuse the read already in flight instead of starting another.
-    // The SAME usability rule arms the slot here and consumes it on the click, so a card that
-    // has been sitting open past the freshness window re-arms on its next render instead of
-    // holding a read the click is then guaranteed to throw away.
+    // Build the preview while the request is visible. Approval always obtains
+    // a separate observation, even if the preview was just rendered.
     let slot = utxoPrefetch.get(item.id);
     if (!utxoPrefetchUsable(slot, state.address, Date.now())) {
       slot = {
         address: state.address,
         at: Date.now(),
-        promise: fetchAddressUtxos(state.address, 'mainnet').then(
+        promise: readSpendUtxos(state.address).then(
           (utxos) => ({ utxos }),
           (error) => ({ error }),
         ),
@@ -1472,7 +1512,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
         const got = await slot.promise;
         if (got.utxos) return got.utxos;
       }
-      return fetchAddressUtxos(state.address, 'mainnet');
+      return readSpendUtxos(state.address);
     };
     if (!slot.previewPromise) {
       slot.previewPromise = (async () => {
@@ -1510,15 +1550,10 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       approve.textContent = 'Approve and send';
       approve.onclick = () => run(approve, async () => {
         await router.assertApprovalCurrent(item.id);
-        const utxos = await freshUtxos();
-        // SPEND THE SLOT THE MOMENT ITS COINS ARE HANDED TO A SIGNING ATTEMPT. If the node
-        // rejects this transaction, run() re-enables the button and the user presses Approve
-        // again - and a moved or partially-spent coin set is exactly what produces that
-        // rejection, so replaying the identical set would fail identically. Stamped on the SLOT
-        // OBJECT, not just removed from the Map, because freshUtxos closes over the object: a
-        // Map delete alone leaves this closure reading the same cached promise forever.
         slot.at = 0;
         utxoPrefetch.delete(item.id);
+        const observedAt = Date.now();
+        const utxos = await readSpendUtxos(state.address);
         const params = {
           utxos,
           toAddress: item.payload.toAddress,
@@ -1541,11 +1576,15 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
         router.beginSendApproval(item.id);
         try {
           txid = await sendJournal.submit({
+            accountAddress:state.address,
             intent,
             inputKey,
             sign: () => router.runApprovalCurrent(
               item.id,
-              () => keyring.confirmSend(params),
+              () => {
+                assertRecentSpend(observedAt);
+                return keyring.confirmSend(params);
+              },
             ),
           });
         } catch (error) {
@@ -1956,6 +1995,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     row(accounting, 'Total in', exactKas(summary.totalInSompi));
     row(accounting, 'Total out', exactKas(summary.totalOutSompi));
     row(accounting, 'Network fee', exactKas(summary.feeSompi));
+    if (summary.feeQuote) row(accounting, 'Estimated fee floor', feeBasis(summary.feeQuote));
     technical.append(technicalSummary, accounting);
     signOutputs.forEach((out) => {
       const outLines = [
@@ -2017,7 +2057,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
       }
       const { signedJson } = await router.runApprovalCurrent(
         item.id,
-        () => keyring.signPskt(item.payload),
+        () => keyring.signPskt(item.payload, digests),
       );
       await router.settleApproval(item.id, true, signedJson);
     });
@@ -2039,6 +2079,7 @@ export function startConnectSurface({ keyring, refresh, accounts = null }) {
     // The standalone Send and Covenant Recovery screens share this exact instance. A second
     // journal could race the hosted surface and sign around an UNKNOWN record.
     transactionJournal: sendJournal,
+    setReceiptAccount,
     // Standalone wallet money actions call this again on the final click. A parent cannot
     // bypass the hosted request guard by clickjacking the wallet's own Send/Redeem forms.
     assertTopLevelApproval: () => assertTopLevelWalletApproval(window),

@@ -76,10 +76,21 @@ describe('hosted approval surface', () => {
     expect(lockedBranch).toContain('sendJournal.findRequest');
     expect(lockedBranch).not.toContain('offerAcceptedReceipt');
     expect(lockedBranch).not.toContain('settleRecoveredSend');
-    const receiptClick = connect.slice(connect.indexOf('function offerAcceptedReceipt'), connect.indexOf('function settleRecoveredSend'));
+    const receiptClick = connect.slice(connect.indexOf('function offerAcceptedReceipt'), connect.indexOf('function rejectUnknownSend'));
     expect(receiptClick.indexOf('await assertCurrentWalletOwns(operation)'))
       .toBeLessThan(receiptClick.indexOf('router.beginSendApproval(item.id)'));
-    for (const handler of ['function settleRecoveredSend', 'function rejectUnknownSend']) {
+    const rebuild = receiptClick.slice(receiptClick.indexOf('rebuild.onclick'));
+    expect(rebuild).toMatch(/await assertCurrentWalletOwns\(operation\)[\s\S]*await router\.assertApprovalCurrent\(item\.id\)[\s\S]*await dismissHostedSendOperation/);
+    expect(connect).not.toContain('settleRecoveredSend');
+    const lookup = connect.slice(connect.indexOf('check.onclick = async'), connect.indexOf('item.append(check)'));
+    expect(lookup.match(/await assertCurrentWalletOwns\(operation\)/g)).toHaveLength(2);
+    const indexRead = lookup.indexOf('readIndexedTransaction(operation.txid, signal)');
+    expect(indexRead).toBeGreaterThan(-1);
+    expect(lookup.indexOf('await assertCurrentWalletOwns(operation)')).toBeLessThan(indexRead);
+    expect(lookup.lastIndexOf('await assertCurrentWalletOwns(operation)')).toBeGreaterThan(indexRead);
+    expect(lookup.lastIndexOf('await assertCurrentWalletOwns(operation)'))
+      .toBeLessThan(lookup.indexOf('await sendJournal.reconcile(operation.id, observed)'));
+    for (const handler of ['function rejectUnknownSend']) {
       const start = connect.indexOf(handler);
       const next = connect.indexOf('\n  function ', start + handler.length);
       const body = connect.slice(start, next);
@@ -222,9 +233,9 @@ describe('hosted wallet human checks', () => {
     const sendPreview = app.slice(app.indexOf('function renderSendPreview'), app.indexOf('// ── redeem'));
     const finalClick = sendPreview.slice(sendPreview.indexOf('confirm.onclick'));
     expect(finalClick.indexOf('kr.withCurrentWallet'))
-      .toBeLessThan(finalClick.indexOf('kr.buildSend(params)'));
+      .toBeLessThan(finalClick.indexOf('kr.buildSend(checked)'));
     expect(finalClick.indexOf('kr.withCurrentWallet'))
-      .toBeLessThan(finalClick.indexOf('kr.confirmSend(params)'));
+      .toBeLessThan(finalClick.indexOf('kr.confirmSend(checked)'));
   });
 
   it('renders malformed send requests safely instead of leaving a ghost approval', () => {

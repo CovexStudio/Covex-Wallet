@@ -23,6 +23,7 @@
 // PURE JS, NO WASM (the noBareWasm sweep covers this file). Reuses the proven multi-input sighash
 // (calcTxSighashHex) and the deploy commitment helpers (deployPayload, expectedP2shScriptHex).
 
+import { assertOpcodeOperation } from '../../lib/opcodePolicy.js';
 import { schnorr } from '@noble/curves/secp256k1';
 import { calcTxSighashHex } from '../../lib/redeemer/spendSighash.js';
 import { deployPayload, expectedP2shScriptHex, hexToBytes, bytesToHex } from '../../lib/redeemer/covenantRedeemer.js';
@@ -45,6 +46,7 @@ function toSompi(value, field) {
 export function covenantAddressFromRedeem(redeemHex, encodeP2sh) {
   const redeem = hexToBytes(redeemHex);
   if (redeem.length === 0) throw new Error('redeemHex is empty.');
+  assertOpcodeOperation(redeemHex, {network:'mainnet', operation:'inspect'});
   const spkHex = expectedP2shScriptHex(redeem); // aa20<hash>87
   return encodeP2sh(spkHex.slice(4, 4 + 64));
 }
@@ -64,6 +66,7 @@ export function covenantAddressFromRedeem(redeemHex, encodeP2sh) {
 export function buildAndSignCovenantDeploy(p) {
   const redeem = hexToBytes(p.redeemHex);
   if (redeem.length === 0) throw new Error('redeemHex is empty.');
+  assertOpcodeOperation(p.redeemHex, {network:'mainnet', operation:'fund'});
   if (!(p.privateKey instanceof Uint8Array) || p.privateKey.length !== 32) {
     throw new Error('privateKey must be 32 raw bytes.');
   }

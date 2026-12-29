@@ -56,32 +56,43 @@ self.addEventListener('activate', (e) => {
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== SHELL).map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('covex-wallet-shell-') && k !== SHELL).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });
 
-self.addEventListener('fetch', (e) => {
-  const url = new URL(e.request.url);
-  // Only same-origin GETs are ours. Anything cross-origin (the Kaspa API) or any non-GET (a
-  // broadcast) goes straight to the network, always, and is never cached.
-  if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
+self.addEventListener('message', event => {
+  if (event.data?.type === 'covex-wallet-build') {
+    event.ports?.[0]?.postMessage({ shell_hash: BUILD_STAMP });
+  }
+});
 
-  e.respondWith(
-    fetch(e.request)
-      .then((res) => {
-        // Only a real, complete same-origin response is worth keeping. An opaque or error
-        // response cached here would be served as the shell on the next offline load.
-        if (res && res.ok && res.type === 'basic') {
-          const copy = res.clone();
-          caches.open(SHELL).then((c) => c.put(e.request, copy)).catch(() => {});
-        }
-        return res;
-      })
-      .catch(() =>
-        // Offline: the cached shell is the whole point. A navigation that was never cached
-        // under its own URL still resolves, because index.html is what the app shell is.
-        caches.match(e.request).then((hit) => hit || caches.match('./index.html')),
-      ),
-  );
+// Never cache metadata, API calls, approval URLs or arbitrary same-origin
+// responses. A navigation may use the current shell offline, but its URL
+// (including a possible return path) is never written to Cache Storage.
+const shellPath = name => new URL(name, self.location.href).href;
+const cacheable = new Set(ASSETS.map(shellPath));
+self.addEventListener('fetch', event => {
+  const { request } = event;
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || url.origin !== self.location.origin) return;
+  const canonical = shellPath('./index.html');
+  const navigation = request.mode === 'navigate' &&
+    [shellPath('./'), canonical].includes(url.origin + url.pathname);
+  if (!navigation && !cacheable.has(url.href)) return;
+  event.respondWith((async () => {
+    try {
+      const response = await fetch(request);
+      if (!navigation && response.status === 200 && response.type === 'basic' && !response.redirected) {
+        try {
+          const cache = await caches.open(SHELL);
+          await cache.put(request, response.clone());
+        } catch { /* A full cache must not suppress a live response. */ }
+      }
+      return response;
+    } catch {
+      const cache = await caches.open(SHELL);
+      return (await cache.match(navigation ? canonical : request)) || Response.error();
+    }
+  })());
 });

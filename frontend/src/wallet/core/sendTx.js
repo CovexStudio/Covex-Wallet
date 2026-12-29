@@ -24,7 +24,7 @@
 import { schnorr } from '@noble/curves/secp256k1';
 import { calcTxSighashHex, outputScriptForAddress } from '../../lib/redeemer/spendSighash.js';
 import { decodeKaspaAddress, ADDRESS_VERSION } from '../../lib/multiparty/kaspaAddress.js';
-import { sendFeeSompi } from './feeMass.js';
+import { sendFeeSompi, KIP22_SIGSCRIPT_BYTES, P2PK_SIGSCRIPT_BYTES, quoteWalletFee, enforceWalletFee } from './feeMass.js';
 import { assertReviewAllowsSign, reviewBuiltTransaction } from './txReview.js';
 import { kip22ScriptPublicKeyHex, kip22SignatureScriptHex } from './kip22.js';
 
@@ -38,6 +38,10 @@ export const CHANGE_DUST_SOMPI = 3000000n; //  was 10000; smaller change is refu
 const toHex = (bytes) => Array.from(bytes).map((b) => b.toString(16).padStart(2, '0')).join('');
 
 function toSompi(value, field) {
+  if (!['bigint','number','string'].includes(typeof value) ||
+      (typeof value === 'number' && !Number.isSafeInteger(value)) || !/^-?\d{1,20}$/.test(String(value).trim())) {
+    throw new Error(`${field} must be an exact integer sompi amount.`);
+  }
   let v;
   try {
     v = typeof value === 'bigint' ? value : BigInt(String(value ?? '').trim());
@@ -45,6 +49,7 @@ function toSompi(value, field) {
     throw new Error(`${field} is not an integer sompi amount.`);
   }
   if (v < 0n) throw new Error(`${field} is negative.`);
+  if (v > 0xffffffffffffffffn) throw new Error(`${field} exceeds the supported sompi range.`);
   return v;
 }
 
@@ -125,7 +130,8 @@ export function buildSendTransaction(p) {
       const txid = String(u.txid || '').trim().toLowerCase();
       if (!/^[0-9a-f]{64}$/.test(txid)) throw new Error(`UTXO ${i}: txid must be 64 hex chars.`);
       const index = Number(u.index);
-      if (!Number.isInteger(index) || index < 0 || index > 0xffffffff) {
+      if (!['bigint','number','string'].includes(typeof u.index) || !/^\d+$/.test(String(u.index)) ||
+          !Number.isInteger(index) || index < 0 || index > 0xffffffff) {
         throw new Error(`UTXO ${i}: index must be a uint32 integer.`);
       }
       const scriptKind = u.scriptKind === 'kip22' ? 'kip22' : 'p2pk';
@@ -187,6 +193,7 @@ export function buildSendTransaction(p) {
     );
   }
 
+  if (totalIn > 0xffffffffffffffffn) throw new Error('Total payment inputs exceed the supported sompi range.');
   let change = totalIn - need;
   let foldedDust = 0n;
   if (change > 0n && change < CHANGE_DUST_SOMPI) {
@@ -214,16 +221,7 @@ export function buildSendTransaction(p) {
     xonlyHex: u.xonlyHex,
   }));
 
-  const sighashes = inputs.map((_, i) =>
-    calcTxSighashHex({
-      version: 0,
-      inputs,
-      outputs: outputs.map((o) => ({ valueSompi: o.valueSompi, scriptVersion: o.version, scriptHex: o.scriptHex })),
-      lockTime: 0n,
-      ...(payloadHex ? { payloadHex } : {}),
-      inputIndex: i,
-    }),
-  );
+  const sighashes = signingDigests({inputs,outputs,payloadHex});
 
   return {
     inputs,
@@ -235,6 +233,42 @@ export function buildSendTransaction(p) {
     foldedDustSompi: foldedDust,
     ...(payloadHex ? { note, payloadHex } : {}),
   };
+}
+
+function signingDigests({ inputs, outputs, payloadHex }) {
+  return inputs.map((_, i) =>
+    calcTxSighashHex({
+      version: 0,
+      inputs,
+      outputs: outputs.map((o) => ({ valueSompi: o.valueSompi, scriptVersion: o.version, scriptHex: o.scriptHex })),
+      lockTime: 0n,
+      ...(payloadHex ? { payloadHex } : {}),
+      inputIndex: i,
+    }),
+  );
+}
+
+// Identifies the local v0 compute/transient estimator and safety margin.
+// The actual fee and any folded dust remain distinct fields in the review.
+export const SEND_FEE_POLICY = 'wallet-v0-compute-transient-1';
+export function sendFeeQuote(built, finalInputs) {
+  return enforceWalletFee(quoteWalletFee({
+    version:0, payloadLen:(built.payloadHex || '').length / 2,
+    inputs:built.inputs.map((i,n) => ({
+      value:i.amountSompi, scriptLen:i.prevSpkHex.length / 2, sigOps:i.sigOpCount,
+      sigScriptLen:finalInputs ? finalInputs[n].signatureScript.length / 2 :
+        (i.scriptKind === 'kip22' ? KIP22_SIGSCRIPT_BYTES : P2PK_SIGSCRIPT_BYTES),
+    })),
+    outputs:built.outputs.map(o => ({value:o.valueSompi, scriptLen:o.scriptHex.length / 2, covenant:o.covenant})),
+  }));
+}
+function checkedSend(built) {
+  return { ...built, feePolicy:SEND_FEE_POLICY, feeQuote:sendFeeQuote(built) };
+}
+function requiredSendFee({inputs, outputs, payloadHex}) {
+  return sendFeeSompi(inputs.length, outputs.length,
+    inputs.map(input => input.scriptKind || 'p2pk'), (payloadHex || '').length / 2,
+    outputs.map(output => output.scriptHex.length / 2));
 }
 
 /**
@@ -268,25 +302,15 @@ export function planSendTransaction(p) {
         const amount = previousBuilt.outputs[0].valueSompi;
         const boundaryFee = previousBuilt.totalInSompi - amount;
         const boundary = buildSendTransaction({ ...p, feeSompi: boundaryFee });
-        const required = sendFeeSompi(
-          boundary.inputs.length,
-          boundary.outputs.length,
-          boundary.inputs.map((input) => input.scriptKind || 'p2pk'),
-          payloadLen,
-        );
-        if (boundary.outputs.length === 1 && boundaryFee >= required) return boundary;
+        const required = requiredSendFee(boundary);
+        if (boundary.outputs.length === 1 && boundaryFee >= required) return checkedSend(boundary);
       }
       throw error;
     }
-    const selectedFee = sendFeeSompi(
-      built.inputs.length,
-      built.outputs.length,
-      built.inputs.map((input) => input.scriptKind || 'p2pk'),
-      payloadLen,
-    );
+    const selectedFee = requiredSendFee(built);
     // A fee chosen for the previous, larger shape remains safe when it removes the change
     // output. Returning it breaks the otherwise unavoidable 1-output/2-output oscillation.
-    if (selectedFee <= fee) return built;
+    if (selectedFee <= fee) return checkedSend(built);
     const state = `${built.inputs.length}:${built.outputs.length}:${fee}`;
     if (visited.has(state)) {
       // A boundary within CHANGE_DUST_SOMPI can alternate between a one-output exact
@@ -295,13 +319,8 @@ export function planSendTransaction(p) {
       let conservativeFee = selectedFee > fee ? selectedFee : fee;
       for (let guard = 0; guard < poolLength + 2; guard += 1) {
         const conservative = buildSendTransaction({ ...p, feeSompi: conservativeFee });
-        const required = sendFeeSompi(
-          conservative.inputs.length,
-          conservative.outputs.length,
-          conservative.inputs.map((input) => input.scriptKind || 'p2pk'),
-          payloadLen,
-        );
-        if (conservativeFee >= required) return conservative;
+        const required = requiredSendFee(conservative);
+        if (conservativeFee >= required) return checkedSend(conservative);
         conservativeFee = required;
       }
       throw new Error('Could not produce a relay-safe send plan at the change boundary.');
@@ -354,6 +373,13 @@ export function signSendTransaction(built, keyMaterial, intended) {
     changeAddress: built?.outputs?.[1]?.address,
   }, 'Sign this Covex Wallet send');
   assertReviewAllowsSign(review);
+  if (built.feeQuote && JSON.stringify(sendFeeQuote(built)) !== JSON.stringify(built.feeQuote)) {
+    throw new Error('The fee quote changed. Review the rebuilt transaction.');
+  }
+  const fresh = signingDigests(built);
+  if (fresh.length !== built.sighashes.length || fresh.some((digest,i) => digest !== built.sighashes[i])) {
+    throw new Error('Payment digests changed. Review the rebuilt transaction before signing.');
+  }
   const keys = signerBag(keyMaterial);
   for (const [i, inp] of built.inputs.entries()) {
     const key = keyForInput(inp, keys);
@@ -379,7 +405,7 @@ export function signSendTransaction(built, keyMaterial, intended) {
     return `41${toHex(sig)}01`;
   });
 
-  return {
+  const signed = {
     signatureScripts,
     restTransaction: {
       transaction: {
@@ -401,4 +427,48 @@ export function signSendTransaction(built, keyMaterial, intended) {
       allowOrphan: false,
     },
   };
+  assertFinalSendShape(built, signed.restTransaction);
+  return signed;
+}
+
+// Never repair a changed or larger signed transaction automatically. Its
+// sender must see a new review, fee and consent before any submission.
+export function assertFinalSendShape(built, body) {
+  const tx = body?.transaction;
+  if (tx?.version !== 0 || Object.keys(body).some(k => !['transaction','allowOrphan'].includes(k)) ||
+      !Array.isArray(tx.inputs) || !Array.isArray(tx.outputs) || tx.lockTime !== 0 || tx.subnetworkId !== '00'.repeat(20) ||
+      tx.payload !== built.payloadHex || tx.inputs?.length !== built.inputs.length ||
+      Object.keys(tx).some(k => !['version','inputs','outputs','lockTime','subnetworkId','payload'].includes(k)) ||
+      tx.outputs?.length !== built.outputs.length || body.allowOrphan !== false) {
+    throw new Error('Payment structure changed. Review the transaction again.');
+  }
+  for (const [i,input] of tx.inputs.entries()) {
+    const source = built.inputs[i];
+    const budget = source.scriptKind === 'kip22' ? KIP22_SIGSCRIPT_BYTES : P2PK_SIGSCRIPT_BYTES;
+    if (source.transactionId !== input?.previousOutpoint?.transactionId || source.index !== input.previousOutpoint.index ||
+        Object.keys(input.previousOutpoint).some(k => !['transactionId','index'].includes(k)) ||
+        input.sequence !== 0 || input.sigOpCount !== 1 || typeof input.signatureScript !== 'string' ||
+        input.signatureScript.length !== Number(budget)*2 || !/^41[0-9a-f]{128}01/.test(input.signatureScript) ||
+        Object.keys(input).some(k => !['previousOutpoint','signatureScript','sequence','sigOpCount'].includes(k)) ||
+        (source.scriptKind === 'kip22' && input.signatureScript.slice(132) !== '22' + source.redeemHex)) {
+      throw new Error('An input or witness differs from the quote. Review the payment again.');
+    }
+  }
+  let total = 0n;
+  for (const [i,output] of tx.outputs.entries()) {
+    const planned = built.outputs[i];
+    if (output?.amount !== planned.valueSompi.toString() || output.scriptPublicKey?.version !== planned.version ||
+        output.scriptPublicKey.scriptPublicKey !== planned.scriptHex ||
+        Object.keys(output).some(k => !['amount','scriptPublicKey'].includes(k)) ||
+        Object.keys(output.scriptPublicKey).some(k => !['version','scriptPublicKey'].includes(k))) {
+      throw new Error('An amount or destination changed. Review the payment again.');
+    }
+    total += planned.valueSompi;
+  }
+  const paidFee = built.inputs.reduce((amount,input) => amount + input.amountSompi,0n) - total;
+  if (paidFee !== built.feeSompi + built.foldedDustSompi ||
+      (built.feeQuote && JSON.stringify(sendFeeQuote(built,tx.inputs)) !== JSON.stringify(built.feeQuote)) ||
+      (built.feePolicy && (built.feePolicy !== SEND_FEE_POLICY || paidFee < requiredSendFee(built)))) {
+    throw new Error('The fee no longer matches the review. Build a fresh quote.');
+  }
 }

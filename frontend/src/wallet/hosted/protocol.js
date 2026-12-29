@@ -154,12 +154,12 @@ export function hostedEnvelopeDefect(msg, expect = {}) {
   if (msg.kind === HOSTED_KINDS.RESPONSE) {
     if (typeof msg.id !== 'string' || !msg.id) return 'response has no id';
     if (typeof msg.ok !== 'boolean') return 'response has no ok flag';
-    if (msg.ok && (
-      msg.outcomeUnknown !== undefined
-      || msg.signatureOutcomeUnknown !== undefined
-      || msg.acceptedReceipt !== undefined
-      || msg.txid !== undefined
-    )) return 'successful response cannot carry failure metadata';
+    // Responses have two disjoint v1 shapes. Ignore a contradictory envelope,
+    // including an apparent success with an error or a second network/account.
+    const fields = msg.ok
+      ? [HOSTED_MARKER, 'kind', 'id', 'ok', 'result']
+      : [HOSTED_MARKER, 'kind', 'id', 'ok', 'error', 'outcomeUnknown', 'signatureOutcomeUnknown', 'acceptedReceipt', 'txid'];
+    if (Object.keys(msg).some(key => !fields.includes(key))) return 'response contains conflicting metadata';
     if (!msg.ok && (typeof msg.error !== 'string' || msg.error.length > 1000)) {
       return 'failed response has no bounded error string';
     }

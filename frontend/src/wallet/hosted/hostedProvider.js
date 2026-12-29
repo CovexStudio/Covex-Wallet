@@ -27,7 +27,7 @@ import { createCovexProvider } from '../ext/providerShape.js';
 import { PAGE_MESSAGES, PROVIDER_EVENTS, isSendType } from '../ext/messages.js';
 import { HOSTED_CONNECT_APPROVAL_TIMEOUT_MS } from './hostedRouter.js';
 import {
-  HOSTED_KINDS,
+  HOSTED_KINDS, HOSTED_VERSION,
   errorFromHostedResponse,
   hostedEnvelopeDefect,
   makeHello,
@@ -286,6 +286,30 @@ export function createHostedWalletConnection(cfg) {
   let cancelHandshake = null;
   let handshakeDeadline = 0;
   let reviewSupported = false;
+  let readyBuild = null;
+  // Vite supplies this literal for every site build, including previews.
+  // The standalone provider harness does not have a site build.
+  /* global __COVEX_SITE_BUILD__ */
+  const siteBuild = typeof __COVEX_SITE_BUILD__ === 'undefined' ? null : __COVEX_SITE_BUILD__;
+  const staleBuild = () => new Error('Cannot verify this release. Refresh Covex and reopen the wallet before requesting approval.');
+  function sameBuild(value) {
+    return value?.release === true && value.dirty === false && value.protocol_version === HOSTED_VERSION &&
+      ['commit','wallet_commit'].every(key => typeof value[key] === 'string' &&
+        /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(value[key]) && value[key] === siteBuild[key]);
+  }
+  async function checkCurrentBuild() {
+    if (!sameBuild(siteBuild)) throw staleBuild();
+    const ctrl = new AbortController();
+    const timer = setTimeout(()=>ctrl.abort(), 8000);
+    try {
+      const response = await host.fetch('/build-info.json', {
+        cache:'no-store', credentials:'omit', referrerPolicy:'no-referrer', redirect:'error', signal:ctrl.signal,
+      });
+      if (!response.ok || !sameBuild(await response.json())) throw staleBuild();
+      ctrl.signal.throwIfAborted();
+    } catch { throw staleBuild(); }
+    finally { clearTimeout(timer); }
+  }
   let awaitingGesture = null;
   let resuming = null;
   let priorBodyOverflow = null;
@@ -1077,6 +1101,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
   function handshake() {
     if (readyPromise) return readyPromise;
     reviewSupported = false;
+    readyBuild = null;
     handshakeDeadline = Date.now() + handshakeTimeoutMs;
     readyPromise = new Promise((resolve, reject) => {
       let timer = null;
@@ -1098,6 +1123,7 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
         if (hostedEnvelopeDefect(ev.data, { kind: HOSTED_KINDS.READY })) return;
         if (Date.now() >= handshakeDeadline) { cancelHandshake?.('Wallet handshake timed out. Connect again.'); return; }
         reviewSupported = ev.data.reviewVersion === 1;
+        readyBuild = ev.data.build;
         stop();
         resolve(true);
       };
@@ -1233,7 +1259,8 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
 
   // Legacy fragment handoff is opt-in only. Normal mobile and installed
   // clients send the request to a top-level wallet over postMessage.
-  const urlRequestsMode = cfg.urlRequests || 'never';
+  // URL handoffs cannot attest to the current wallet window. A release must handshake.
+  const urlRequestsMode = siteBuild ? 'never' : cfg.urlRequests || 'never';
   function wantsUrlRequest(type) {
     if (useIframe || !isUrlRequestType(type) || urlRequestsMode === 'never') return false;
     return urlRequestsMode === 'always' || hostedWalletUsesFullTab(host);
@@ -1430,9 +1457,17 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
       prepareCancelledAt = 0;
       if (recent) throw cancelledError(type);
     }
-    if (wantsUrlRequest(type)) return urlRequest(type, payload);
     const route = host.location?.href;
     const account = sessionAddress;
+    const requirePair = SENSITIVE_TYPES.has(type) && siteBuild !== null;
+    if (requirePair) {
+      payload = structuredClone(payload);
+      await checkCurrentBuild();
+      if (route !== host.location?.href || account !== sessionAddress) {
+        throw new Error('The page or wallet changed. Start a new review.');
+      }
+    }
+    if (wantsUrlRequest(type)) return urlRequest(type, payload);
     let expectedResume;
     if (!alive() && SIGNING_TYPES.has(type) && account) {
       const saved = savedReview();
@@ -1482,7 +1517,9 @@ ${P} .covex-wallet-approval-open:focus-visible{outline:2px solid rgba(73,234,203
     }
     if (opening && redirecting) return pendingForRedirect();
     await handshake();
-    if (SIGNING_TYPES.has(type) && (route !== host.location?.href || account !== sessionAddress)) {
+    if (requirePair && (!sameBuild(readyBuild) || typeof readyBuild.shell_hash !== 'string' ||
+        !/^[a-f0-9]{12}$/.test(readyBuild.shell_hash))) throw staleBuild();
+    if (SENSITIVE_TYPES.has(type) && (route !== host.location?.href || account !== sessionAddress)) {
       throw new Error('The page or wallet changed. Start a new review.');
     }
     // A signing or send request needs eyes on the wallet window, which is usually BEHIND the

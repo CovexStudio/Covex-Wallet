@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { transactionIdFor } from '../../core/broadcast.js';
+import { createPendingChain } from '../../core/pendingChain.js';
 import { entropyMnemonic } from '../../core/derivation.js';
 import { createSessionKeyring } from '../../ext/sessionKeyring.js';
 import {
@@ -95,7 +96,44 @@ function restoredOperation(state = 'broadcasting') {
 }
 
 describe('hosted send journal money boundary', () => {
-  it('persists the exact signed body and txid, then persists broadcasting before network I/O', async () => {
+  it.each([
+    'different ID', 'same ID', 'copied error', 'unrelated attempt', 'failed write',
+  ])('reservation conflict with %s preserves the prior guard across review', async (scenario) => {
+    const storage = memoryLocalStorage();
+    if (scenario === 'failed write') storage.failWrite(3); // signed, broadcasting, local refusal
+    const chain = createPendingChain();
+    const prior = scenario === 'same ID' ? TXID : 'aa'.repeat(32);
+    const attempted = scenario === 'unrelated attempt' ? 'cc'.repeat(32) : TXID;
+    // The first receipt has been cleared. Its spent coin is still in a stale balance.
+    chain.accepted(prior, REST_TX.transaction);
+    const transport = vi.fn();
+    const broadcast = async body => {
+      try {
+        return await chain.submit(attempted, body.transaction, transport);
+      } catch (error) {
+        if (scenario === 'copied error') throw Object.assign(new Error(error.message), error);
+        throw error;
+      }
+    };
+    const open = () => createHostedSendJournal({
+      storage, lockManager: storage.lockManager, broadcast, newId: () => 'second-review',
+    });
+    const attempt = open().submit({ intent: INTENT, restTransaction: REST_TX });
+    if (scenario === 'different ID') {
+      await expect(attempt).rejects.toMatchObject({ beforeDispatch: true, message: expect.stringMatching(/not submitted/i) });
+      expect(open().list()).toEqual([]);
+    } else {
+      await expect(attempt).rejects.toMatchObject({ outcomeUnknown: true, txid: TXID });
+      if (scenario === 'failed write') await expect(attempt).rejects.toThrow(/stopped locally/i);
+      const reopened = open();
+      expect(reopened.list()).toMatchObject([{ state: 'unknown', txid: TXID }]);
+      await expect(reopened.dismiss('second-review')).rejects.toThrow(/unresolved payment/i);
+    }
+    expect(transport).not.toHaveBeenCalled();
+    expect(() => chain.assertAvailable(REST_TX.transaction.inputs)).toThrow(prior);
+  });
+
+  it('binds the signed transaction to its ID and persists only public input references before network I/O', async () => {
     const storage = memoryLocalStorage();
     const observed = [];
     const broadcast = vi.fn(async (transaction) => {
@@ -106,7 +144,9 @@ describe('hosted send journal money boundary', () => {
 
     await expect(journal.submit({ intent: INTENT, restTransaction: REST_TX })).resolves.toBe(TXID);
 
-    expect(storage.writes[0].operations[0]).toMatchObject({ state: 'signed', txid: TXID, restTransaction: REST_TX });
+    expect(storage.writes[0].operations[0]).toMatchObject({ state: 'signed', txid: TXID, inputKey:hostedInputKey(REST_TX.transaction.inputs) });
+    expect(storage.writes.every(row => !JSON.stringify(row).includes('signatureScript'))).toBe(true);
+    expect(observed[0].transaction).toEqual(REST_TX);
     expect(storage.writes[1].operations[0].state).toBe('broadcasting');
     expect(observed).toHaveLength(1);
     expect(observed[0].transaction).toEqual(REST_TX);
@@ -123,7 +163,7 @@ describe('hosted send journal money boundary', () => {
     expect(broadcast).not.toHaveBeenCalled();
   });
 
-  it('reports UNKNOWN when the pre-POST marker fails because signed recovery can submit later', async () => {
+  it('cannot replay or send when the pre-POST marker fails', async () => {
     const storage = memoryLocalStorage();
     storage.failWrite(2);
     const firstBroadcast = vi.fn();
@@ -136,7 +176,7 @@ describe('hosted send journal money boundary', () => {
     });
 
     await expect(first.submit({ intent: INTENT, restTransaction: REST_TX }))
-      .rejects.toMatchObject({ outcomeUnknown: true, txid: TXID });
+      .rejects.toThrow(/nothing was broadcast/i);
     expect(firstBroadcast).not.toHaveBeenCalled();
     expect(JSON.parse(storage.getItem(HOSTED_SEND_JOURNAL_KEY)).operations[0])
       .toMatchObject({ state: 'signed', txid: TXID });
@@ -151,8 +191,11 @@ describe('hosted send journal money boundary', () => {
       broadcast: recoveredBroadcast,
       now: () => NOW,
     });
-    await expect(restarted.recover()).resolves.toEqual([{ status: 'fulfilled', value: TXID }]);
-    expect(recoveredBroadcast).toHaveBeenCalledTimes(1);
+    await expect(restarted.recover()).resolves.toMatchObject([{state:'interrupted', txid:TXID}]);
+    expect(recoveredBroadcast).not.toHaveBeenCalled();
+    await expect(restarted.resume(restarted.find(INTENT))).rejects.toThrow(/interrupted/i);
+    await expect(restarted.dismiss(restarted.find(INTENT).id)).resolves.toBe(true);
+    expect(recoveredBroadcast).not.toHaveBeenCalled();
   });
 
   it('fails closed instead of dropping a malformed active recovery record', async () => {
@@ -221,7 +264,7 @@ describe('hosted send journal money boundary', () => {
       .rejects.toThrow(/cannot safely store transaction recovery data/i);
   });
 
-  it('restarts from broadcasting by replaying the exact body and treats any rejection as UNKNOWN', async () => {
+  it('restarts from broadcasting as UNKNOWN with no automatic POST', async () => {
     const storage = memoryLocalStorage();
     storage.seed(restoredOperation('broadcasting'));
     const broadcast = vi.fn(async (transaction) => {
@@ -231,12 +274,11 @@ describe('hosted send journal money boundary', () => {
     const journal = createHostedSendJournal({ storage, lockManager: storage.lockManager, broadcast, now: () => NOW });
 
     const result = await journal.recover();
-    expect(result[0].status).toBe('rejected');
-    expect(result[0].reason).toMatchObject({ outcomeUnknown: true, txid: TXID });
+    expect(result[0]).toMatchObject({state:'unknown',txid:TXID});
     expect(journal.find(INTENT)).toMatchObject({ state: 'unknown', txid: TXID });
     await expect(journal.submit({ intent: INTENT, restTransaction: REST_TX }))
       .rejects.toMatchObject({ outcomeUnknown: true, txid: TXID });
-    expect(broadcast).toHaveBeenCalledTimes(1);
+    expect(broadcast).not.toHaveBeenCalled();
 
     const afterSecondRestart = vi.fn();
     const reloaded = createHostedSendJournal({ storage, lockManager: storage.lockManager, broadcast: afterSecondRestart, now: () => NOW });
@@ -549,7 +591,7 @@ describe('hosted send preview binding', () => {
       ],
       toAddress: RECIPIENT,
       amountSompi: '350000000',
-      feeSompi: '20000',
+      feeSompi: '400000',
     };
     const { preview } = keyring.buildSend(params);
 
@@ -557,14 +599,14 @@ describe('hosted send preview binding', () => {
     expect(preview.inputs.map((input) => input.amountSompi)).toEqual(['200000000', '200000000']);
     expect(preview.inputs.every((input) => /^[0-9a-f]{64}$/.test(input.signingDigest))).toBe(true);
     expect(preview.outputs).toHaveLength(2);
-    expect(preview.outputs.map((output) => output.amountSompi)).toEqual(['350000000', '49980000']);
+    expect(preview.outputs.map((output) => output.amountSompi)).toEqual(['350000000', '49600000']);
     expect(preview).toMatchObject({
       amountSompi: '350000000',
-      feeSompi: '20000',
-      totalFeeSompi: '20000',
-      totalDebitSompi: '350020000',
+      feeSompi: '400000',
+      totalFeeSompi: '400000',
+      totalDebitSompi: '350400000',
       totalInSompi: '400000000',
-      changeSompi: '49980000',
+      changeSompi: '49600000',
       foldedDustSompi: '0',
       network: 'mainnet',
     });
@@ -575,10 +617,10 @@ describe('hosted send preview binding', () => {
     const keyring = createSessionKeyring(keyringStorage(), { kdfParams: FAST });
     await keyring.importMnemonic(MNEMONIC, PASSPHRASE);
     const base = {
-      utxos: [{ txid: '11'.repeat(32), index: 0, amountSompi: '100010005' }],
+      utxos: [{ txid: '11'.repeat(32), index: 0, amountSompi: '100300005' }],
       toAddress: RECIPIENT,
       amountSompi: '100000000',
-      feeSompi: '10000',
+      feeSompi: '300000',
     };
     const reviewed = keyring.buildSend(base).preview;
     const same = keyring.buildSend(base).preview;
@@ -589,11 +631,54 @@ describe('hosted send preview binding', () => {
 
     expect(reviewed).toMatchObject({
       foldedDustSompi: '5',
-      totalFeeSompi: '10005',
-      totalDebitSompi: '100010005',
+      totalFeeSompi: '300005',
+      totalDebitSompi: '100300005',
       changeSompi: '0',
     });
     expect(assertSendPreviewUnchanged(reviewed, same)).toBe(true);
     expect(() => assertSendPreviewUnchanged(reviewed, changed)).toThrow(/changed after the preview/i);
+  });
+});
+
+describe('No replay after process loss', () => {
+  it.each(['signed','broadcasting','unknown','accepted'])('migrates a legacy %s record without an automatic send or retained payload', async state => {
+    const storage = memoryLocalStorage();
+    storage.seed(restoredOperation(state));
+    const broadcast = vi.fn(async () => TXID);
+    const journal = createHostedSendJournal({ storage, broadcast, lockManager: storage.lockManager, now:() => NOW });
+    await journal.recover();
+    expect(broadcast).not.toHaveBeenCalled();
+    const saved = storage.getItem(HOSTED_SEND_JOURNAL_KEY);
+    expect(saved).not.toMatch(/signatureScript|restTransaction/);
+    const record = JSON.parse(saved).operations[0];
+    expect(record.txid).toBe(TXID);
+    expect(record.inputKey).toBe(hostedInputKey(REST_TX.transaction.inputs));
+    if (state === 'accepted') expect(record.state).toBe('accepted');
+    else if (state === 'signed') expect(record.state).toBe('interrupted');
+    else expect(record.state).toBe('unknown');
+  });
+
+  it('keeps a minimal unresolved intent across restarts, disallows dismissal and requires an exact observed consumer', async () => {
+    const storage = memoryLocalStorage();
+    const broadcast = vi.fn(async () => { throw Object.assign(new Error('response lost'), {outcomeUnknown:true}); });
+    const make = () => createHostedSendJournal({storage,broadcast,lockManager:storage.lockManager,now:()=>NOW});
+    const intent = {...INTENT,note:'synthetic purpose'};
+    await expect(make().submit({intent,restTransaction:REST_TX})).rejects.toMatchObject({outcomeUnknown:true});
+    expect(storage.getItem(HOSTED_SEND_JOURNAL_KEY)).not.toMatch(/synthetic purpose|restTransaction|signatureScript/);
+    const journal = make();
+    const retained = journal.find(intent);
+    expect(retained.state).toBe('unknown');
+    await expect(journal.dismiss(retained.id)).rejects.toThrow(/check|unresolved/i);
+    const sign = vi.fn(() => REST_TX_AB);
+    await expect(journal.submit({intent,sign,inputKey:[{transactionId:'cc'.repeat(32),index:5}]})).rejects.toMatchObject({outcomeUnknown:true,txid:TXID});
+    expect(sign).not.toHaveBeenCalled();
+    const point = REST_TX.transaction.inputs[0].previousOutpoint;
+    const tx = {transaction_id:TXID,is_accepted:true,inputs:[{previous_outpoint_hash:point.transactionId,previous_outpoint_index:point.index}]};
+    await expect(journal.reconcile(retained.id,{...tx,inputs:[]})).rejects.toThrow(/check|match/i);
+    expect(make().find(intent).state).toBe('unknown');
+    await expect(journal.reconcile(retained.id,tx)).resolves.toBe(TXID);
+    expect(make().find(intent).state).toBe('accepted');
+    await expect(make().dismiss(retained.id)).resolves.toBe(true);
+    expect(broadcast).toHaveBeenCalledOnce();
   });
 });

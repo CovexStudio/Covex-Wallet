@@ -23,6 +23,9 @@ import {
   makeReady,
   normalizeOrigin,
 } from '../protocol.js';
+import { createWorkerRouter } from '../../ext/workerRouter.js';
+import { makeRequest, PAGE_MESSAGES, POPUP_MESSAGES, validWorkerResponse } from '../../ext/messages.js';
+import { buildUrlRequestUrl, readUrlRequest, makeUrlResponse, buildUrlReturnTarget, parseUrlReturnHash } from '../returnUrl.js';
 import { createSessionKeyring } from '../../ext/sessionKeyring.js';
 import { entropyMnemonic, deriveReceiveKey, mnemonicSeed } from '../../core/derivation.js';
 import { calcTxSighashHex } from '../../../lib/redeemer/spendSighash.js';
@@ -233,7 +236,7 @@ describe('the full loop', () => {
         signatureScript: '',
         utxo: { amount: '100000000', scriptPublicKey: covenantSpk, blockDaaScore: '0', isCoinbase: false },
       }],
-      outputs: [{ value: '99990000', scriptPublicKey: payoutSpk }],
+      outputs: [{ value: '99700000', scriptPublicKey: payoutSpk }],
       subnetworkId: '00'.repeat(20),
       lockTime: '0',
       gas: '0',
@@ -252,8 +255,14 @@ describe('the full loop', () => {
     // The approval surface previews it, signs it, and settles - the same three steps
     // wallet/web/connect.js renderSign performs on a click.
     const preview = ctx.keyring.signPsktSummary(item.payload);
-    expect(preview.summary.feeSompi).toBe('10000');
-    const { signedJson } = ctx.keyring.signPskt(item.payload);
+    expect(preview.summary.feeSompi).toBe('300000');
+    expect(preview.summary.feeQuote).toMatchObject({ version: 0, partial: true, paidFeeSompi: '300000' });
+    const underpriced = { ...item.payload, txJsonString: txJsonString.replace('99700000', '99990000') };
+    expect(() => ctx.keyring.signPsktSummary(underpriced)).toThrow(/fee/i);
+    expect(() => ctx.keyring.signPskt(underpriced)).toThrow(/fee/i);
+    expect(() => ctx.keyring.signPskt(item.payload)).toThrow(/preview/);
+    const { signedJson } = ctx.keyring.signPskt(item.payload, preview.digests);
+    expect(signedJson).not.toContain('reviewBinding');
     await ctx.router.settleApproval(item.id, true, signedJson);
 
     // The site receives it and pulls the signature out with its own extractor.
@@ -274,7 +283,7 @@ describe('the full loop', () => {
         prevSpkVersion: 0,
         prevSpkHex: covenantSpk.slice(4),
       }],
-      outputs: [{ valueSompi: '99990000', scriptVersion: 0, scriptHex: payoutSpk.slice(4) }],
+      outputs: [{ valueSompi: '99700000', scriptVersion: 0, scriptHex: payoutSpk.slice(4) }],
       lockTime: '0',
       gas: '0',
       payloadHex: bytesToHex(new TextEncoder().encode('covex-p2sh-spend')),
@@ -340,7 +349,7 @@ describe('the full loop', () => {
           index: 0,
           sequence: '0',
           sigOpCount: 0,
-          computeBudget: 4200,
+          computeBudget: 42,
           signatureScript: '',
           utxo: {
             address: null,
@@ -354,7 +363,8 @@ describe('the full loop', () => {
           transactionId: '22'.repeat(32),
           index: 1,
           sequence: '0',
-          sigOpCount: 1,
+          sigOpCount: 0,
+          computeBudget: 11,
           signatureScript: '',
           utxo: {
             address,
@@ -372,7 +382,7 @@ describe('the full loop', () => {
           covenant: { authorizingInput: 0, covenantId },
         },
         {
-          value: '49985000',
+          value: '49000000',
           scriptPublicKey: userSpk,
         },
       ],
@@ -390,11 +400,21 @@ describe('the full loop', () => {
     const item = await ctx.nextApproval();
     const preview = ctx.keyring.signPsktSummary(item.payload);
     expect(preview.summary.version).toBe(1);
-    expect(preview.summary.inputs[0].computeBudget).toBe(4200);
+    expect(preview.summary.inputs[0].computeBudget).toBe(42);
     expect(preview.summary.outputs[0].covenant).toEqual({ authorizingInput: 0, covenantId });
-    expect(preview.summary.feeSompi).toBe('15000');
+    expect(preview.summary.feeSompi).toBe('1000000');
+    expect(preview.summary.inputs[1].computeBudget).toBe(11);
+    expect(preview.summary.feeQuote).toMatchObject({ version: 1, partial: true, boundOutputs: 1 });
+    const legacy = JSON.parse(item.payload.txJsonString);
+    delete legacy.inputs[1].computeBudget;
+    legacy.inputs[1].sigOpCount = 1;
+    const malformed = { ...item.payload, txJsonString: JSON.stringify(legacy) };
+    expect(() => ctx.keyring.signPsktSummary(malformed)).toThrow(/budget/i);
+    expect(() => ctx.keyring.signPskt(malformed)).toThrow(/budget/i);
 
-    const { signedJson } = ctx.keyring.signPskt(item.payload);
+    expect(() => ctx.keyring.signPskt(item.payload)).toThrow(/preview/);
+    const { signedJson } = ctx.keyring.signPskt(item.payload, preview.digests);
+    expect(signedJson).not.toContain('reviewBinding');
     await ctx.router.settleApproval(item.id, true, signedJson);
 
     const returned = await signing;
@@ -413,6 +433,7 @@ describe('the full loop', () => {
           amountSompi: '300000000',
           sequence: '0',
           sigOpCount: 0,
+          computeBudget: 42,
           prevSpkVersion: 0,
           prevSpkHex: covenantSpk.slice(4),
         },
@@ -421,7 +442,8 @@ describe('the full loop', () => {
           index: 1,
           amountSompi: '150000000',
           sequence: '0',
-          sigOpCount: 1,
+          sigOpCount: 0,
+          computeBudget: 11,
           prevSpkVersion: 0,
           prevSpkHex: userSpk.slice(4),
         },
@@ -434,7 +456,7 @@ describe('the full loop', () => {
           covenant: { authorizingInput: 0, covenantId },
         },
         {
-          valueSompi: '49985000',
+          valueSompi: '49000000',
           scriptVersion: 0,
           scriptHex: userSpk.slice(4),
         },
@@ -467,3 +489,103 @@ describe('the full loop', () => {
     expect(v1Id).toMatch(/^[0-9a-f]{64}$/);
   });
 });
+
+// B6. The same account approves the fee input only. These are isolated software
+// transports. No installed wallet, live RPC, physical device or broadcaster is used.
+it.each(['hosted popup', 'hosted redirect', 'Chromium worker', 'Firefox worker'])(
+  'retains a fee-first v1 request across the %s transport', async mode => {
+    const ctx = await bothHalves();
+    const [address] = await connected(ctx);
+    const signer = await ctx.keyring.publicKeyFor(SITE_ORIGIN);
+    const userSpk = '000020' + signer + 'ac';
+    const locked = '0000aa20' + 'bc'.repeat(32) + '87';
+    const tx = {
+      version:1, subnetworkId:'00'.repeat(20), lockTime:'0', gas:'0', mass:'0', payload:'0001aaff',
+      inputs:[userSpk,locked].map((scriptPublicKey, index) => ({
+        transactionId:(index ? '11':'22').repeat(32), index: index ? 0 : 7, sequence:'0',
+        signatureScript:'', sigOpCount:0, computeBudget:index ? 42 : 11,
+        utxo:{scriptPublicKey, amount:index ? '300000000' : '150000000',
+          address:index ? null : address, blockDaaScore:'0', isCoinbase:false},
+      })),
+      outputs:[
+        {value:'400000000',scriptPublicKey:locked,covenant:{authorizingInput:1,covenantId:'7a'.repeat(32)}},
+        {value:'49000000',scriptPublicKey:userSpk},
+      ],
+    };
+    const request = {
+      txJsonString:JSON.stringify(tx),
+      options:{signInputs:[{index:0,sighashType:1,scheme:'schnorr'}]},
+    };
+    const original = structuredClone(request);
+    let wire;
+    if (mode.startsWith('hosted')) {
+      const url = mode === 'hosted redirect';
+      const identity = {id:'route1', nonce:'a'.repeat(32)};
+      const requestUrl = buildUrlRequestUrl(WALLET_ORIGIN, {...identity, returnUrl:SITE_ORIGIN + '/recover',
+        mode:'redirect', type:PAGE_MESSAGES.SIGN_PSKT, payload:request});
+      const decoded = readUrlRequest(new URL(requestUrl).hash);
+      expect(decoded.payload).toEqual(original);
+      const review = url ? ctx.router.handleRequest(decoded.type, decoded.payload, SITE_ORIGIN)
+        : ctx.conn.provider.signPskt(request);
+      const pending = await ctx.nextApproval();
+      const preview = ctx.keyring.signPsktSummary(pending.payload);
+      expect(preview.summary.feeSompi).toBe('1000000');
+      expect(preview.digests.map(d => d.index)).toEqual([0]);
+      const changed = {...pending.payload, txJsonString:JSON.stringify({...tx, payload:'0001aafe'})};
+      expect(() => ctx.keyring.signPskt(changed, preview.digests)).toThrow(/changed|preview/i);
+      const {signedJson} = ctx.keyring.signPskt(pending.payload,preview.digests);
+      await ctx.router.settleApproval(pending.id,true,signedJson);
+      const result = await review;
+      if (url) {
+        const response = makeUrlResponse({...identity,ok:true,result});
+        const target = buildUrlReturnTarget(SITE_ORIGIN + '/recover',response);
+        const parsed = parseUrlReturnHash(new URL(target).hash);
+        expect(parsed).toMatchObject(identity);
+        wire = parsed.result;
+      } else wire = result;
+    } else {
+      const broadcastSignedTransaction = vi.fn(() => { throw new Error('No submission in this test'); });
+      const runtimeId = 'synthetic-runtime';
+      const firefox = mode === 'Firefox worker';
+      const base = firefox ? 'moz-extension://a83c69fb-414e-4d19-a22b-7f08c3aebf31' : 'chrome-extension://' + runtimeId;
+      const worker = createWorkerRouter({
+        runtimeId, extensionUrl:base+'/', keyring:ctx.keyring, openApprovalUi:vi.fn(), broadcastSignedTransaction,
+      });
+      const page = {id:runtimeId,origin:SITE_ORIGIN,tab:{id:7}};
+      const popup = firefox ? {id:runtimeId,url:base+'/popup.html',tab:{id:8}} : {id:runtimeId,origin:base};
+      const review = worker.route(makeRequest(PAGE_MESSAGES.SIGN_PSKT, request, 'fee-first'), page);
+      await vi.waitFor(() => expect(worker.pendingList()).toHaveLength(1));
+      const id = worker.pendingList()[0].id;
+      const preview = await worker.route(makeRequest(POPUP_MESSAGES.PREVIEW_PSKT,{id},'preview'),popup);
+      expect(preview.ok).toBe(true);
+      expect(preview.result.summary.feeSompi).toBe('1000000');
+      expect(preview.result.digests.map(d => d.index)).toEqual([0]);
+      const confirm = expectedDigests => worker.route(makeRequest(POPUP_MESSAGES.CONFIRM_PSKT,
+        {id,expectedDigests},'confirm'),popup);
+      expect((await confirm([{...preview.result.digests[0],index:1}])).ok).toBe(false);
+      expect((await confirm(preview.result.digests)).ok).toBe(true);
+      expect((await confirm(preview.result.digests)).ok).toBe(false);
+      const returned = await review;
+      expect(validWorkerResponse(returned,PAGE_MESSAGES.SIGN_PSKT)).toBe(true);
+      wire = returned.result;
+      expect(broadcastSignedTransaction).not.toHaveBeenCalled();
+    }
+    expect(request).toEqual(original);
+    const decoded = JSON.parse(wire);
+    const signatures = decoded.inputs[0].partialSigs;
+    expect(Object.keys(signatures)).toEqual([signer]);
+    delete decoded.inputs[0].partialSigs;
+    expect(decoded).toEqual(tx);
+    const digest = payloadHex => calcTxSighashHex({
+      version:1,inputIndex:0,lockTime:'0',gas:'0',payloadHex,
+      inputs:tx.inputs.map(i => ({
+        transactionId:i.transactionId,index:i.index,sequence:i.sequence,sigOpCount:0,
+        computeBudget:i.computeBudget,amountSompi:i.utxo.amount,prevSpkVersion:0,prevSpkHex:i.utxo.scriptPublicKey.slice(4),
+      })),
+      outputs:tx.outputs.map(o => ({valueSompi:o.value, scriptVersion:0,scriptHex:o.scriptPublicKey.slice(4),covenant:o.covenant})),
+    });
+    const signature = hexToBytes(signatures[signer]);
+    expect(schnorr.verify(signature,digest(tx.payload),signer)).toBe(true);
+    expect(schnorr.verify(signature,digest('0001aafe'),signer)).toBe(false);
+  },
+);

@@ -1,3 +1,5 @@
+import { quoteWalletFee, enforceWalletFee } from '../core/feeMass.js';
+import { readSpendJson } from '../../lib/spendJson.js';
 // signPskt.js - sign chosen inputs of a transaction handed to the wallet by a dapp.
 //
 // This is the call Covex makes to redeem or deploy a covenant (lib/redeemer/walletSigner.js
@@ -39,6 +41,8 @@
 // (walletSigner verifyWalletSignedSpend), so a wrong digest here fails there rather than
 // reaching the chain - but the honest place to stop is here.
 
+import { expectedP2shScriptHex, hexToBytes } from '../../lib/redeemer/covenantRedeemer.js';
+import { assertOpcodeOperation } from '../../lib/opcodePolicy.js';
 import { schnorr, secp256k1 } from '@noble/curves/secp256k1';
 import { calcTxSighashHex, calcTxSighashEcdsaHex, ALLOWED_SIGHASH_TYPES } from '../../lib/redeemer/spendSighash.js';
 import { addressFromScriptHex, reviewBuiltTransaction } from '../core/txReview.js';
@@ -271,6 +275,27 @@ export function normalizeSignInputs(options, inputCount) {
  */
 export function previewSignPskt({ txJsonString, options }) {
   const tx = parseSafeJsonTx(txJsonString);
+  // Keep parsing available for historical inspection. For a live review,
+  // examine executable scripts, never the bytes inside their pushed data.
+  const policy = {network:'mainnet', operation:'sign'};
+  for (const [index,input] of tx.inputs.entries()) {
+    if (input.prevSpkVersion !== 0) throw new Error('Unsupported script version on input ' + index + '.');
+    assertOpcodeOperation(input.prevSpkHex, policy);
+  }
+  for (const [index,output] of tx.outputs.entries()) {
+    if (output.scriptVersion !== 0) throw new Error('Unsupported script version on output ' + index + '.');
+    assertOpcodeOperation(output.scriptHex, policy);
+  }
+  // Covex deployment payloads reveal the program that an otherwise opaque
+  // P2SH output commits to. Check the program and the matching first lock.
+  if (tx.payloadHex.startsWith('aa20')) {
+    const redeem = tx.payloadHex.slice(68);
+    assertOpcodeOperation(redeem, {network:'mainnet', operation:'fund'});
+    const lock = expectedP2shScriptHex(hexToBytes(redeem));
+    if (lock !== tx.payloadHex.slice(0,68) + '87' || lock !== tx.outputs[0].scriptHex) {
+      throw new Error('The deployment commitment does not match the program and its funding output.');
+    }
+  }
   const wanted = normalizeSignInputs(options, tx.inputs.length);
   for (const w of wanted) {
     if (!w.p2sh) continue;
@@ -423,4 +448,55 @@ export function signPsktWithKey({ txJsonString, options, privateKey }) {
 // sufficient and dependency-free.
 function structuredCloneish(o) {
   return JSON.parse(JSON.stringify(o));
+}
+
+// A detached request may not carry the full final witness. Price the bytes
+// actually disclosed, with at least one signature push for every plain key.
+// A finalizer must still recompute the fee before its own broadcast.
+export function reviewWalletPskt({txJsonString,options}) {
+  const snapshot = readSpendJson(txJsonString);
+  if ((snapshot?.transaction && snapshot?.tx) ||
+      ((snapshot?.transaction || snapshot?.tx) && (snapshot.inputs || snapshot.outputs))) {
+    throw new Error('Review only one transaction at a time.');
+  }
+  const tx = parseSafeJsonTx(snapshot);
+  const requested = new Set(normalizeSignInputs(options, tx.inputs.length).map(row => row.index));
+  if (tx.gas !== '0') throw new Error('Review a native transaction with zero gas.');
+  const seen = new Set();
+  const inputs = tx.inputs.map((i,n) => {
+    const source = tx.raw.inputs[n];
+    const outpoint = source.previousOutpoint ?? source;
+    const index = unsignedInteger(outpoint.index,'Outpoint index',0xffffffffn);
+    if (typeof outpoint.transactionId !== 'string' || (source.previousOutpoint &&
+        ((source.transactionId != null && source.transactionId !== outpoint.transactionId) ||
+         (source.index != null && unsignedInteger(source.index,'Outpoint index',0xffffffffn) !== index)))) {
+      throw new Error('An input has a missing or conflicting outpoint. Review it again.');
+    }
+    if (source.utxo.value != null && String(source.utxo.value) !== String(source.utxo.amount)) {
+      throw new Error('An input carries conflicting amounts. Review this transaction again.');
+    }
+    const key = i.transactionId.toLowerCase() + ':' + index;
+    if (seen.has(key)) throw new Error('An input appears twice. Review the fee and inputs.');
+    seen.add(key);
+    const supplied = evenHex(source.signatureScript,'Input witness').length / 2;
+    const script = /^aa20[0-9a-f]{64}87$/.test(i.prevSpkHex);
+    return {
+      value:source.utxo.amount, scriptLen:i.prevSpkHex.length/2, covenant:!!i.covenantId,
+      sigScriptLen:script && !requested.has(n) ? supplied : Math.max(66,supplied),
+      sigOps:source.sigOpCount ?? (tx.version === 1 ? 0 : 1), computeBudget:i.computeBudget,
+    };
+  });
+  const outputs = tx.outputs.map((o,n) => {
+    const raw = tx.raw.outputs[n];
+    if (raw.value != null && raw.amount != null && String(raw.value) !== String(raw.amount)) {
+      throw new Error('An output carries conflicting amounts. Review this transaction again.');
+    }
+    return {value:raw.value ?? raw.amount, scriptLen:o.scriptHex.length/2, covenant:!!o.covenant};
+  });
+  const feeQuote = enforceWalletFee(quoteWalletFee({
+    version:tx.version, partial:true, inputs, outputs, payloadLen:tx.payloadHex.length/2,
+  }));
+  const preview = previewSignPskt({txJsonString,options});
+  if (preview.summary.feeSompi !== feeQuote.paidFeeSompi) throw new Error('Review the fee again.');
+  return {...preview,summary:{...preview.summary,feeQuote}};
 }

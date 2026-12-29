@@ -98,10 +98,10 @@ function logFallback(what, err) {
   console.warn(`[kaspaPublicApi] same-origin ${what} failed (${why}); falling back to the public indexer`);
 }
 
-async function getJson(url, signal, fetchImpl, where) {
+async function getJson(url, signal, fetchImpl, where, fresh = false) {
   const res = fetchImpl
     ? await fetchImpl(url, { signal, cache: 'no-store' })
-    : await pacedFetch(url, signal ? { signal } : {}, { priority: 1 });
+    : await pacedFetch(url, fresh ? { signal, cache:'no-store' } : signal ? { signal } : {}, { priority: 1 });
   if (!res.ok) throw new HttpError(res.status, where);
   return res.json();
 }
@@ -115,13 +115,13 @@ async function sameOriginThenPublic(what, network, sameOriginUrl, publicUrl, par
   const fetchImpl = opts.fetchImpl;
   let answer;
   try {
-    answer = await getJson(sameOriginUrl, signal, fetchImpl, 'Covex');
+    answer = await getJson(sameOriginUrl, signal, fetchImpl, 'Covex', opts.verifyLock);
   } catch (e) {
     if (opts.fallback === false || !shouldFallBack(e)) throw e;
     const base = PUBLIC_API[network];
     if (!base) throw e;
     logFallback(what, e);
-    answer = await getJson(publicUrl(base), signal, fetchImpl, 'Public node');
+    answer = await getJson(publicUrl(base), signal, fetchImpl, 'Public node', opts.verifyLock);
   }
   // The site ANSWERED: whatever the parser makes of the answer is final. A body this code
   // refuses (a null balance) is not a transport failure and is not a reason to ask someone else.
@@ -252,6 +252,33 @@ function parseUtxos(arr) {
   }));
 }
 
+// Recovery uses address queries to choose a specific spend input. Reject
+// explicit invalidation and conflicting fields before normalization drops
+// the alternate spelling or the provider's original address.
+function parseLockUtxos(rows, address, network) {
+  if (!Array.isArray(rows)) throw new Error('Unexpected lock output response.');
+  for (const row of rows) {
+    const entry = row?.utxoEntry;
+    const script = entry?.scriptPublicKey;
+    if (!row?.outpoint || !entry || !script ||
+        !Number.isSafeInteger(row.outpoint.index) || row.outpoint.index < 0 || row.outpoint.index > 0xffffffff ||
+        (row.index !== undefined && row.index !== row.outpoint.index) ||
+        (row.txid !== undefined && row.txid !== row.outpoint.transactionId) ||
+        (row.amountSompi !== undefined && uint64(row.amountSompi) !== uint64(entry.amount)) ||
+        [row,entry].some(part => part.pending || part.reorged ||
+          (part.address !== undefined && part.address !== address) ||
+          (part.network !== undefined && part.network !== network &&
+            !(['mainnet','mainnet-1'].includes(network) && ['mainnet','mainnet-1'].includes(part.network))) ||
+          (part.is_accepted !== undefined && part.is_accepted !== true) ||
+          (part.isAccepted !== undefined && part.isAccepted !== true)) ||
+        (script.version !== undefined && script.version !== 0) ||
+        (script.script !== undefined && script.scriptPublicKey !== undefined && script.script !== script.scriptPublicKey)) {
+      throw new Error('The lock output response could not be verified.');
+    }
+  }
+  return parseUtxos(rows);
+}
+
 /**
  * Returns the address's UTXOs (the exact coins a redeem would spend), normalized to
  * [{ txid, index, amountSompi, daaScore }] where amountSompi is an EXACT decimal string (or
@@ -266,7 +293,7 @@ export async function fetchAddressUtxos(address, network, signal, opts = {}) {
     network,
     sameOriginUtxosUrl(address),
     (base) => `${base}/addresses/${encodeURIComponent(address)}/utxos`,
-    parseUtxos,
+    opts.verifyLock ? rows => parseLockUtxos(rows, address, network) : parseUtxos,
     signal,
     opts,
   );
