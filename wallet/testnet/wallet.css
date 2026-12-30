@@ -1,0 +1,37 @@
+:root{color-scheme:dark;--ink:#f2f6f5;--mute:#a9b5b1;--mint:#79e3bc;--line:#303936;background:#050706;color:var(--ink);font:100%/1.5 system-ui,sans-serif}
+*,*::before,*::after{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0}
+main{width:min(100%,36rem);margin-inline:auto;padding:0 clamp(16px,5vw,36px) 2rem;overflow-wrap:anywhere}
+header{display:flex;align-items:center;justify-content:space-between;min-height:5rem;border-bottom:1px solid var(--line);font-size:1.15rem;letter-spacing:-.03em}
+header span,#feedback{color:var(--mint)}
+#feedback:empty,#pending:empty,#readout:empty,#network-note:empty{display:none}
+#feedback[data-error]{color:#ffb7a5}
+h1,h2{font-weight:550;letter-spacing:-.035em;line-height:1.17;margin:0 0 .8rem}
+h1{font-size:clamp(1.6rem,6vw,2rem)}
+h2{font-size:1.3rem}
+section,#deny-row{margin-block:1.65rem}
+section+section,footer{border-top:1px solid var(--line);padding-top:1.45rem}
+p,footer{color:var(--mute);margin-block:.75rem 1rem}
+footer{font-size:.875rem}
+label,dt{display:block;color:var(--ink);margin:1rem 0 .4rem}
+input,select,button,summary{font:inherit;min-height:46px;color:inherit}
+input,select,button{padding:.6rem .8rem;max-width:100%;border:1px solid #53605c;border-radius:.6rem;background:#0e1311}
+input:not([type=checkbox]),select{display:block;width:100%;margin:.35rem 0 1rem}
+input[type=checkbox]{accent-color:var(--mint);margin:.1rem 0;min-height:0;width:1.3rem;height:1.3rem}
+input[type=file]{padding:.35rem}
+input::file-selector-button{font:inherit;padding:.45rem;background:var(--line);border:none;border-radius:.3rem}
+#confirm-label{display:grid;grid-template-columns:1.6rem 1fr;align-items:start;gap:.45rem;min-height:44px;cursor:pointer}
+button,summary{font-size:.95rem;font-weight:550;cursor:pointer;line-height:1.35}
+summary{padding-block:.8rem}
+button.primary{color:#04160f;background:var(--mint);border-color:var(--mint)}
+button:hover{border-color:var(--mint)}
+button.primary:hover{background:#a2efd4}
+button:disabled,select:disabled{opacity:.68;cursor:default}
+:focus-visible{outline:2px solid #bdffeb;outline-offset:3px}
+.actions{display:flex;flex-wrap:wrap;gap:.6rem}
+.data,dd,#inputs,.amount{color:var(--ink);font:1rem/1.55 ui-monospace,monospace;overflow-wrap:anywhere;user-select:all;white-space:pre-line}
+.amount{font-size:1.22rem;color:var(--mint)}
+dt{color:var(--mute);margin-bottom:0}
+dd{margin:0}
+#pending{color:#ffe1ad}

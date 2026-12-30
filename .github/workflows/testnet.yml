@@ -1,0 +1,47 @@
+name: Test Wallet checks
+on:
+  push:
+    branches: [testnet]
+  pull_request:
+    branches: [testnet]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  test-wallet:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    env:
+      COVEX_TEST_OPERATOR_TN14: '0'
+      RAYON_NUM_THREADS: '2'
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38
+        with:
+          node-version: 22.22.0
+          package-manager-cache: false
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          repository: CovexStudio/Covex
+          ref: 20bba758ed3873738cbc331fb844ce9c3a5226d6
+          path: .tooling
+          sparse-checkout: frontend
+          persist-credentials: false
+      - name: Verify the dependency lock and install
+        run: |
+          echo 'ead918017109c212229a2928f0c0e8408c997115b06e95f7f00ab5191622cdb5  .tooling/frontend/package-lock.json' | sha256sum --strict -c -
+          npm ci --prefix .tooling/frontend --ignore-scripts --no-fund --no-audit
+          ln -s "$PWD/.tooling/frontend/node_modules" frontend/node_modules
+      - name: Build both isolated wallets
+        run: |
+          node wallet/web/build.mjs
+          node wallet/extension/build.mjs
+      - name: Exercise protocol, storage and unsigned payment controls
+        run: node --test --test-concurrency=1 wallet/testnet/*.test.mjs
+      - name: Verify reproducible static packaging
+        run: |
+          sh wallet/testnet/pack-web.sh "$RUNNER_TEMP/test-wallet-one"
+          sh wallet/testnet/pack-web.sh "$RUNNER_TEMP/test-wallet-two"
+          cmp "$RUNNER_TEMP/test-wallet-one/covex-test-wallet.tar.gz" "$RUNNER_TEMP/test-wallet-two/covex-test-wallet.tar.gz"

@@ -1,48 +1,27 @@
 {
   "manifest_version": 3,
-  "name": "Covex Wallet",
-  "version": "0.1.2",
-  "description": "Review Kaspa mainnet transactions, send KAS and sign supported covenant actions. Keep control of your keys on this device.",
-  "permissions": [
-    "storage",
-    "alarms"
-  ],
-  "host_permissions": [
-    "https://api.kaspa.org/*"
-  ],
-  "background": {
-    "service_worker": "background.js"
-  },
-  "action": {
-    "default_popup": "popup.html",
-    "default_title": "Covex Wallet",
-    "default_icon": {
-      "16": "icons/icon-16.png",
-      "32": "icons/icon-32.png",
-      "48": "icons/icon-48.png"
-    }
-  },
+  "minimum_chrome_version": "120",
+  "name": "Covex Test Wallet",
+  "version": "0.1.0",
+  "description": "Use isolated Kaspa Testnet 10 and Testnet 14 accounts. Test coins only.",
+  "permissions": ["storage"],
+  "host_permissions": ["https://eric.kaspa.stream/*", "https://john.kaspa.red/*"],
+  "background": { "service_worker": "background.js" },
+  "action": { "default_title": "Open Covex Test Wallet" },
   "content_scripts": [
     {
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "js": [
-        "content.js"
-      ],
-      "run_at": "document_start"
+      "matches": ["https://test.covex.studio/*"],
+      "js": ["content.js"],
+      "run_at": "document_start",
+      "world": "ISOLATED",
+      "all_frames": false
     },
     {
-      "matches": [
-        "http://*/*",
-        "https://*/*"
-      ],
-      "js": [
-        "inject.js"
-      ],
+      "matches": ["https://test.covex.studio/*"],
+      "js": ["inject.js"],
       "run_at": "document_start",
-      "world": "MAIN"
+      "world": "MAIN",
+      "all_frames": false
     }
   ],
   "icons": {

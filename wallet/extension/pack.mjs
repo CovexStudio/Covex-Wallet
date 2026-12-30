@@ -1,7 +1,7 @@
 // pack.mjs - build the extension and zip dist/ into a store-ready artifact.
 //
 // Run from frontend/: `npm run pack:extension`. Produces
-// wallet/extension/covex-wallet-<version>.zip (version from manifest.json). The zip is
+// wallet/extension/covex-test-wallet-<version>.zip (version from manifest.json). The zip is
 // gitignored - it is a build artifact. Submission stays owner-only (store/SUBMIT-CHECKLIST.md).
 //
 // Uses the platform's own zip so no new dependency enters the tree: PowerShell's
@@ -16,7 +16,7 @@ import path from 'node:path';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DIST = path.join(HERE, 'dist');
 const manifest = JSON.parse(readFileSync(path.join(HERE, 'manifest.json'), 'utf8'));
-const zipPath = path.join(HERE, `covex-wallet-${manifest.version}.zip`);
+const zipPath = path.join(HERE, `covex-test-wallet-${manifest.version}.zip`);
 
 // 1. Rebuild the extension so the zip matches source exactly.
 execFileSync(process.execPath, [path.join(HERE, 'build.mjs')], { stdio: 'inherit' });
@@ -39,4 +39,4 @@ if (process.platform === 'win32') {
 }
 
 console.log(`packed ${zipPath}`);
-console.log('This is a build artifact (gitignored). Submission is owner-only: see store/SUBMIT-CHECKLIST.md');
+console.log('This is a build artifact (gitignored). Use a separate test-only extension identity');

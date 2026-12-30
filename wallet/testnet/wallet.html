@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex,nofollow">
+  <title>Covex Test Wallet</title>
+  <link rel="stylesheet" href="./wallet.css">
+  <script type="module" src="./wallet.mjs"></script>
+</head>
+<body>
+  <main>
+    <header><strong>Covex <span>Test Wallet</span></strong><button id="lock" hidden>Lock</button></header>
+    <p id="feedback" aria-live="polite" role="status">Checking this wallet’s location…</p>
+    <section id="choose" hidden>
+      <h1>Choose a test network</h1>
+      <p>Each network keeps its own encrypted wallet on this device. Test coins have no monetary value.</p>
+      <label for="network">Network</label>
+      <select id="network" autocomplete="off">
+        <option value="">Choose network</option>
+        <option value="testnet-10">Testnet 10</option>
+        <option value="testnet-14">Testnet 14</option>
+      </select>
+      <p id="network-note"></p>
+    </section>
+    <section id="unlock" hidden>
+      <h2 id="unlock-title">Open test wallet</h2>
+      <p id="create-copy">Create a new test account or open its encrypted backup. Keep the backup and password separately. Never enter a seed phrase or a password used for real funds.</p>
+      <label id="file-choice">Encrypted test backup, if restoring
+        <input id="backup" type="file" accept=".json,application/json">
+      </label>
+      <form id="open-form">
+        <label id="phrase-label" for="phrase">Wallet password</label>
+        <input id="phrase" type="password" minlength="12" maxlength="256" autocomplete="off" required>
+        <label id="repeat-label" hidden>Confirm password
+          <input id="repeat" type="password" minlength="12" maxlength="256" autocomplete="off">
+        </label>
+        <button id="open" class="primary">Open wallet</button>
+      </form>
+    </section>
+    <section id="account" hidden>
+      <h1 id="account-title" tabindex="-1">Receive test coins</h1>
+      <p id="address" class="data"></p>
+      <div class="actions">
+        <button id="copy">Copy address</button>
+        <button id="export">Save encrypted backup</button>
+      </div>
+      <p>Both test networks use the same address prefix. Confirm the network with the sender. A backup and its password are required to restore this wallet.</p>
+    </section>
+    <section id="share" hidden>
+      <h2>Share this test address?</h2>
+      <p>Test Covex at <b>test.covex.studio</b> will receive the address, selected network and a temporary session reference. It cannot sign, send, inspect your wallet or switch networks through this connection. The app can keep a copy of the address.</p>
+      <button id="approve" class="primary">Share test address</button>
+    </section>
+    <div id="deny-row" hidden><button id="deny">Decline connection</button></div>
+    <section id="balance" hidden>
+      <h2>Balance</h2>
+      <p id="available" class="amount">No balance requested</p>
+      <p id="readout"></p>
+      <label for="resolver">Node source</label>
+      <select id="resolver" autocomplete="off"><option value="">Choose a source</option></select>
+      <p id="privacy">Refreshing or reviewing uses the selected resolver and shares your public test address with a synchronized node. The node can see your IP address. Nothing updates in the background.</p>
+      <button id="refresh">Refresh balance</button>
+      <p id="pending" class="data"></p>
+      <button id="clear" hidden>I checked the transfer. Clear this local hold</button>
+    </section>
+    <section id="send" hidden>
+      <h2>Send test coins</h2>
+      <form id="transfer">
+        <label>Recipient on this network
+          <input id="recipient" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="80" required>
+        </label>
+        <label>Amount in test KAS
+          <input id="amount" inputmode="decimal" autocomplete="off" maxlength="20" required>
+        </label>
+        <button class="primary">Review payment</button>
+      </form>
+    </section>
+    <section id="review" hidden>
+      <h2 tabindex="-1" id="review-title">Review test payment</h2>
+      <dl id="terms"></dl>
+      <details><summary>Inputs and change</summary><div id="inputs"></div></details>
+      <p>Check the destination, amount and network. A submitted payment cannot be recalled. The review expires after 90 seconds.</p>
+      <form id="submit">
+        <label id="confirm-label"><input id="consent" type="checkbox" required autocomplete="off">I confirmed the recipient uses this test network.</label>
+        <label>Wallet password
+          <input id="confirm" type="password" autocomplete="off" required minlength="12" maxlength="256">
+        </label>
+        <div class="actions">
+          <button id="cancel" type="button">Cancel review</button>
+          <button class="primary">Sign and send test coins</button>
+        </div>
+      </form>
+    </section>
+    <footer>Test networks only. Use separate accounts and backups for Testnet 10 and Testnet 14.</footer>
+    <noscript>JavaScript is required to use the local wallet.</noscript>
+  </main>
+</body>
+</html>
