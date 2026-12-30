@@ -19,9 +19,15 @@ function restrictedSdk() {
   const wasm = readFileSync(join(deps, '@onekeyfe/kaspa-wasm/kaspa_bg.wasm.bin'))
   const js = readFileSync(join(deps, '@onekeyfe/kaspa-wasm/kaspa.js'), 'utf8')
   if (sha(wasm) !== binary || sha(js) !== glue) throw new Error('SDK integrity mismatch.')
-  // Browser CSP disallows the generated Node-only loader and the fallback
-  // Function constructor. Use initSync with a verified local wasm asset only.
+  // Browser CSP disallows the Node-only loader and Function constructor.
+  // The pinned CommonJS build ignores its input. Keep wasm-bindgen's async
+  // setup/finalizer, accepting only checked local bytes. Chromium limits both
+  // synchronous compilation and synchronous instantiation on the main thread.
+  const call = 'const { instance, module } = await __wbg_load(undefined, imports);'
+  if (js.split(call).length !== 2) throw new Error('SDK initialization changed.')
   const text = js
+    .replace(call, 'if (!(module_or_path instanceof ArrayBuffer)) throw Error("Local SDK bytes required.");\n' +
+      '  const { instance, module } = await WebAssembly.instantiate(module_or_path, imports);')
     .replace('require("./kaspa_bg.wasm.js")', 'unsupportedLoader()')
     .replaceAll('require(getStringFromWasm0(arg0, arg1))', 'unsupportedLoader()')
     .replace('new Function(getStringFromWasm0(arg0, arg1))', 'unsupportedLoader()')

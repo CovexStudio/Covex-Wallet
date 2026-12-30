@@ -51,7 +51,7 @@ async function loadSDK() {
   const check = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)),
     v => v.toString(16).padStart(2, '0')).join('')
   ensure(check === WASM_DIGEST, 'The bundled wallet library changed. Reinstall this version.')
-  sdk.initSync({ module: bytes })
+  await sdk.default({ module_or_path: bytes })
   ensure(sdk.version() === '0.15.2', 'Unsupported SDK version.')
   sdkReady = true
 }
