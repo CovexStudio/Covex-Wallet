@@ -37,7 +37,8 @@ function entry(n, i = 0) {
       isCoinbase: false, blockDaaScore: 1n, covenantId: null } }
 }
 function mockNode(n, entries = [entry(n)]) {
-  return { url: n === ten ? node : OPERATOR, networkId: n,
+  // Both unsigned payment fixtures model the public Borsh path. The optional JSON path is read-only.
+  return { url: nodeUrl(n === ten ? node : node.replaceAll('-10', '-14'), n), networkId: n,
     entries: async () => ({ score: 11001n, entries }), recheck: async () => {} }
 }
 
@@ -46,6 +47,12 @@ test('build roots contain only test wallet output, locked library and isolated h
   for (const target of ['web', 'extension']) {
     const identity = JSON.parse(read(target, 'identity.json'))
     assert.deepEqual(identity.networks, NETWORKS)
+    // Rolldown's module labels must not reveal the physical tooling checkout.
+    const labels = String(read(target, 'wallet.mjs')).split('\n')
+      .filter(line => line.startsWith('//#region ') && line.includes('node_modules/'))
+    assert.ok(labels.length > 0, 'Expected bundled dependency labels')
+    assert.ok(labels.every(line => line.startsWith('//#region frontend/node_modules/')),
+      'Dependency labels must be relative to the wallet frontend')
     for (const [name, digest] of Object.entries(identity.sha256)) assert.equal(sha(read(target, name)), digest)
     assert.equal(identity.sha256['kaspa.wasm'], '97cbf561d387aad9c9f98a7b64645607f05199c3c814386c9f4c06354b9246b3')
     assert.ok(!/\beval\(|new Function\(|require\(/.test(read(target, 'sdk.mjs')))

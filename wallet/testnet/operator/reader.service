@@ -1,0 +1,36 @@
+[Unit]
+Description=Covex Testnet 14 balance reader
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+Environment=COVEX_TEST_OPERATOR_TN14=1
+Environment=COVEX_TEST_OPERATOR_ROUTE=wss://test-wallet.covex.studio/kaspa/testnet-14/wrpc/json
+ExecStartPre=/srv/covex-test-wallet/current/ops/covex-testnet14-read --check
+ExecStart=/srv/covex-test-wallet/current/ops/covex-testnet14-read --serve
+Restart=no
+TimeoutStartSec=20
+TimeoutStopSec=5
+LimitNOFILE=64
+LimitCORE=0
+TasksMax=16
+MemoryMax=192M
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET
+IPAddressDeny=any
+IPAddressAllow=127.0.0.1/32
+SocketBindDeny=any
+SocketBindAllow=ipv4:tcp:18944
+UMask=0077

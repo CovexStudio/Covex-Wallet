@@ -1,36 +1,31 @@
-# Hosted Covex Wallet
+# Hosted Covex Test Wallet
 
-Open [wallet.covex.studio](https://wallet.covex.studio) directly to manage a local wallet or review an application request in a separate tab or window. A connection shares a public account. Each payment, message or transaction signature needs its own review.
+This branch builds a browser wallet for Testnet 10 and Testnet 14. Use a separate account and password for each network. Never enter mainnet credentials or send real funds.
 
-## How approval works
+## Back up the account
 
-1. The application opens a top-level wallet window and requests a connection. Confirm the exact origin and selected account.
-2. The [wallet UI](connect.js) presents each request. Inspect the network, inputs, outputs, fees and change. For an unfamiliar script, review its spending conditions independently before acknowledging it.
-3. The [router](../../frontend/src/wallet/hosted/hostedRouter.js) rechecks the request and active account. Framed approvals are refused.
-4. The response depends on the method. With `signPskt`, the caller receives partial signatures and handles assembly. With `sendKaspa`, the wallet can submit a payment. If a response is lost, [check the original operation](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md#if-an-answer-is-missing) before requesting another.
+Select the network before creating an account or opening a matching encrypted backup. Choose **Save encrypted backup** and keep the password separately. The browser and the extension store accounts independently. If you clear this site's storage, you need both the file and its password to restore the account.
 
-The hosted vault uses browser storage on the wallet origin. Back up the recovery words offline. Clearing browser data can remove the encrypted vault and local payment records. The extension has its own storage.
+## Review a connection
 
-## Explorer links
+**Share test address** gives Test Covex the selected public address, network and a temporary session reference. It does not grant signing or payment permission. Choose **Decline connection** to close the request without sharing the address.
 
-The hosted wallet and extension use the same local checks for mainnet links to [Kaspa.stream](https://kaspa.stream). Following a link shares the selected public address or transaction ID with the explorer. The wallet constructs the link locally from the identifier, including when a payment outcome is uncertain. Check the original transaction ID and output index before acting. A missing entry or an unknown status does not establish that a payment failed.
+## Check a balance or payment
 
-## Build and check
+Both test networks use the same address prefix. Confirm the network with the recipient. Choose a node source deliberately. Refreshing a balance or reviewing a payment shares your public test address with a node, which can also see your IP address.
 
-Use the [paired source guide](../../README.md#build-and-test) to select compatible site and wallet revisions. Install the pinned dependencies and Playwright engines. From `Covex/frontend`, run these checks in an isolated environment with no personal wallet or external network access.
+Check the network, recipient, amount, fee, change and inputs in the wallet before confirming a test payment. If a submission is uncertain, keep its reference and check acceptance independently before clearing the local hold. A missing input alone cannot confirm who received it.
+
+The [optional Testnet 14 reader](../testnet/operator/README.md) is a separate, read-only build. Its total includes recent, immature and covenant-bound outputs. It cannot authorize payments or clear a pending transfer. The standard hosted wallet and extension leave this reader disabled.
+
+## Build and verify
+
+Follow the [pinned tooling instructions](../../README.md#building-the-test-branch), then run these commands from the repository root.
 
 ```sh
-node scripts/check-wallet-parity.mjs --candidate
-npm run build:webwallet -- --preview
-node scripts/check-wallet-review.mjs chromium firefox webkit
+node wallet/web/build.mjs
+node wallet/extension/build.mjs
+node --test --test-concurrency=1 wallet/testnet/*.test.mjs
 ```
 
-The [builder](build.mjs) bundles the [app](app.js) and [shared wallet core](../../frontend/src/wallet/core/) in `Covex/wallet/web/dist/`. It generates versioned asset URLs, a service worker cache name and `build-info.json`. The review harness substitutes a test keyring. A preview opened outside the harness can still request real wallet operations.
-
-## Release compatibility
-
-The site and hosted wallet share one release identity. Build both from the same clean checkouts, pinned by full `COVEX_COMMIT_SHA` and `COVEX_WALLET_COMMIT_SHA` values. Verify and promote the two artifacts together.
-
-Compare the [wallet](https://wallet.covex.studio/build-info.json) and [site](https://covex.studio/build-info.json) metadata with the approved release record. Both must show `release: true`, `dirty: false` and identical `commit`, `wallet_commit` and `protocol_version` values. Check the hosted wallet's `shell_hash` against the loaded `app.js`, `style.css` and active `sw.js` versions. If any value differs, stop before approving a request. Reload both applications and verify the pair again.
-
-[Provider integration](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/index.md)&emsp;[Returning to the app](https://github.com/CovexStudio/Covex-Wallet/blob/main/docs/signing.md#returning-to-the-app)
+The [web build](build.mjs) uses the [Test Wallet builder](../testnet/build.mjs) and writes the static site to `wallet/web/dist/`. Both builds are required by the test suite. Follow the [packaging and verification guide](../testnet/README.md#package-and-verify) to prepare a release. Serve only the packaged `web/` directory. Keep source files, checksums and operator configuration outside the document root.

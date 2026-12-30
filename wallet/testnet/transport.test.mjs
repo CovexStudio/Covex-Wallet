@@ -129,7 +129,9 @@ for (const suffix of [10, 14]) {
       await assert.rejects(reading)
       assert.deepEqual(calls, ['getServerInfo', 'getBlockDagInfo'])
     } else {
-      assert.equal((await reading).available, 1000000000n)
+      const balance = await reading
+      assert.equal(balance.available, 1000000000n)
+      assert.throws(() => prepare(sdk, balance, receiver, '1'), /read.only/i)
       assert.equal(calls.length, 5)
     }
   })

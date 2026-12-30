@@ -1,6 +1,6 @@
 import * as sdk from './sdk.mjs'
 import { account, ensure, network, popupHandshake, popupRequest, TIMEOUT, WALLET, WalletNotice } from './protocol.mjs'
-import { OPERATOR, RESOLVERS, withNode } from './transport.mjs'
+import { canReviewPayment, OPERATOR, sourceOptions, withNode } from './transport.mjs'
 import { checkedBackup, freshBackup, holdKey, persist, readPending, recordKey, withKey } from './vault.mjs'
 import { display, prepare, publicScript, readBalance, sendReviewed, REVIEW_TTL } from './payment.mjs'
 
@@ -14,6 +14,8 @@ const say = (text, error = false) => {
 const extension = location.protocol === 'chrome-extension:'
 const connect = location.pathname === '/connect.html'
 const operatorEnabled = TEST_OPERATOR_ENABLED
+const paymentSource = () => canReviewPayment(choice, $('resolver').value)
+const requirePaymentSource = () => ensure(paymentSource(), 'Select a compatible public node to review a payment. The operator is read-only.')
 let accountData, choice, request, review, sdkReady, activity, reviewTimer, busy
 let generation = 0
 const networkName = id => 'Testnet ' + network(id).slice(8)
@@ -62,7 +64,7 @@ function resetReview() {
   $('terms').replaceChildren()
   $('inputs').replaceChildren()
   show('review', false)
-  show('send', !!accountData && !connect && !$('balance').hidden && !$('pending').textContent && !!$('resolver').value)
+  show('send', !!accountData && !connect && !$('balance').hidden && !$('pending').textContent && paymentSource())
 }
 function reset() {
   generation++
@@ -142,7 +144,9 @@ function selectNetwork() {
     choice = network(selected)
     configureForm()
     $('network-note').textContent = choice === 'testnet-14'
-      ? 'Testnet 14 requires a compatible node. If none is available, balances and sending stay offline. Only standard public-key transfers are supported.'
+      ? operatorEnabled && !connect
+        ? 'The optional Testnet 14 reader checks balances only. To send test coins, choose a compatible public node.'
+        : 'Testnet 14 requires a compatible node. If none is available, balances and sending stay offline. Only standard public-key transfers are supported.'
       : 'Testnet 10 uses standard public-key transfers. No covenant or mainnet payments.'
     show('unlock', true)
     say(request ? 'Test Covex requests the public address for ' + networkName(request.id) + '.' : '')
@@ -195,8 +199,7 @@ async function unlock(guard) {
   show('share', connect)
   show('balance', !connect)
   if (!connect) {
-    for (const source of RESOLVERS) $('resolver').add(new Option(new URL(source).hostname, source))
-    if (operatorEnabled && id === 'testnet-14') $('resolver').add(new Option('Covex test operator · JSON', OPERATOR))
+    for (const { label, source } of sourceOptions(id, operatorEnabled)) $('resolver').add(new Option(label, source))
     inspectPending()
   }
   say(existing === null ? 'Save the encrypted backup before receiving any test coins.' : '')
@@ -210,7 +213,7 @@ function resetSource() {
   $('available').textContent = 'No balance requested'
   $('readout').textContent = ''
   $('privacy').textContent = $('resolver').value === OPERATOR
-    ? 'Refreshing or reviewing shares your public test address with the dedicated Testnet 14 operator. The operator can see your IP address.'
+    ? 'Refresh shares this public test address and your IP address with the Testnet 14 operator. This source checks balances only. Nothing refreshes in the background.'
     : 'Refreshing or reviewing contacts this resolver and shares your public test address with a synchronized node. The node can see your IP address. Nothing updates in the background.'
   say('')
 }
@@ -221,9 +224,11 @@ function useNode(signal, action, pin) {
   return withNode({ sdk, networkId: choice, source: $('resolver').value, operatorEnabled, signal, pin }, action)
 }
 function describeBalance(balance) {
-  $('available').textContent = display(balance.available) + ' eligible'
+  $('available').textContent = balance.url === OPERATOR ? display(balance.amount) + ' · Read-only' : display(balance.available) + ' eligible'
   $('readout').textContent = 'Node reported ' + display(balance.amount) + ' at score ' + balance.score + ' via ' +
-    new URL(balance.url).host + '. Excludes recent outputs, immature mining rewards and identified covenant outputs from the eligible amount.'
+    new URL(balance.url).host + (balance.url === OPERATOR
+      ? '. The total includes recent, immature and covenant outputs. Sending is unavailable through this source.'
+      : '. Excludes recent outputs, immature mining rewards and identified covenant outputs from the eligible amount.')
 }
 async function refresh(guard, signal) {
   resetSource()
@@ -233,14 +238,14 @@ async function refresh(guard, signal) {
     guard()
     checkCurrent()
     const held = inspectPending()
-    if (held && held.points.every(point => !balance.used.has(point))) {
+    if (paymentSource() && held && held.points.every(point => !balance.used.has(point))) {
       $('pending').textContent = 'Previous inputs are no longer listed. This does not confirm the recipient. Verify independently before clearing this local hold.\n' + held.id
       $('clear').dataset.reference = held.id
       show('clear', true)
       say('Check the previous transfer independently.')
     } else say(held ? 'The previous submission still needs verification.' : 'Balance refreshed.')
     describeBalance(balance)
-    show('send', !held)
+    show('send', !held && paymentSource())
   }))
 }
 function presentReview(data) {
@@ -266,6 +271,7 @@ function presentReview(data) {
   }, REVIEW_TTL)
 }
 async function quote(guard, signal) {
+  requirePaymentSource()
   const id = choice, { address } = accountData
   const destination = $('recipient').value, amount = $('amount').value
   publicScript(sdk, id, destination)
@@ -283,6 +289,7 @@ async function quote(guard, signal) {
   })
 }
 async function submit(guard, signal) {
+  requirePaymentSource()
   const { data, started } = review
   const { networkId: id, address, raw } = accountData
   const password = $('confirm').value
@@ -338,6 +345,7 @@ function init() {
     await exclusive(id, () => {
       guard()
       checkCurrent()
+      requirePaymentSource()
       ensure(!$('clear').hidden && reference && inspectPending()?.id === reference,
         'Refresh and check the previous submission first.')
       localStorage.removeItem(holdKey(id))

@@ -1,0 +1,126 @@
+# Test Wallet read-only operator profile. Replace the static vhost, never load both.
+# Render the same two approved listener IP literals for the existing edge.
+limit_conn_zone $binary_remote_addr zone=covex_test_reader_conn:1m;
+limit_req_zone $binary_remote_addr zone=covex_test_reader_req:1m rate=2r/s;
+map "$uri:$http_upgrade" $covex_test_wallet_invalid_upgrade {
+    default 1;
+    ~:$ 0;
+    "/kaspa/testnet-14/wrpc/json:websocket" 0;
+}
+# The separate consent document retains its opener and may fetch only local files.
+map "$uri:$status" $covex_test_wallet_opener {
+    default same-origin;
+    ~^/connect\.html:200$ unsafe-none;
+}
+map $uri $covex_test_wallet_csp {
+    default "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self' https://eric.kaspa.stream https://john.kaspa.red wss://*.kaspa.green wss://*.kaspa.stream wss://*.kaspa.red wss://*.kaspa.blue wss://test-wallet.covex.studio/kaspa/testnet-14/wrpc/json; frame-src 'none'; frame-ancestors 'none'; form-action 'none'";
+    ~^/connect\.html$ "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self'; object-src 'none'; base-uri 'none'; connect-src 'self'; frame-src 'none'; frame-ancestors 'none'; form-action 'none'";
+}
+
+server {
+    listen @V4@:80;
+    listen @V6@:80;
+    server_name test-wallet.covex.studio;
+    server_tokens off;
+    access_log off;
+    error_log /dev/null emerg;
+
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header Cache-Control no-store always;
+    add_header Referrer-Policy no-referrer always;
+
+    if ($http_host !~ "^test-wallet\.covex\.studio(?::80)?$") { return 421; }
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+    if ($request_uri != $uri) { return 400; }
+    if ($http_authorization != "") { return 403; }
+    if ($http_upgrade != "") { return 403; }
+    if ($http_transfer_encoding != "") { return 400; }
+    if ($content_length !~ "^(0)?$") { return 400; }
+
+    location = / { return 308 https://test-wallet.covex.studio/; }
+    location = /index.html { return 308 https://test-wallet.covex.studio/; }
+    location / { return 404; }
+}
+
+server {
+    listen @V4@:443 ssl http2;
+    listen @V6@:443 ssl http2;
+    server_name test-wallet.covex.studio;
+    ssl_certificate /etc/nginx/tls/covex.studio/fullchain.pem;
+    ssl_certificate_key /etc/nginx/tls/covex.studio/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    server_tokens off;
+    root /srv/covex-test-wallet/current/web;
+    autoindex off;
+    access_log off;
+    error_log /dev/null emerg;
+    gzip off;
+    etag off;
+    if_modified_since off;
+    open_file_cache off;
+    client_max_body_size 1k;
+    default_type application/octet-stream;
+    types {
+        text/html html;
+        text/css css;
+        text/javascript mjs;
+        application/json json;
+        application/wasm wasm;
+        text/plain txt;
+    }
+
+    if ($http_host !~ "^test-wallet\.covex\.studio(?::443)?$") { return 421; }
+    if ($ssl_server_name != test-wallet.covex.studio) { return 421; }
+    if ($request_method !~ ^(GET|HEAD)$) { return 405; }
+    if ($request_uri != $uri) { return 400; }
+    if ($http_authorization != "") { return 403; }
+    if ($covex_test_wallet_invalid_upgrade) { return 403; }
+    if ($http_transfer_encoding != "") { return 400; }
+    if ($content_length !~ "^(0)?$") { return 400; }
+
+    add_header Content-Security-Policy $covex_test_wallet_csp always;
+    add_header Cross-Origin-Opener-Policy $covex_test_wallet_opener always;
+    add_header Cross-Origin-Resource-Policy same-origin always;
+    add_header Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=(), usb=(), serial=(), bluetooth=(), browsing-topics=()" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header X-Frame-Options DENY always;
+    add_header X-Robots-Tag "noindex, nofollow, noarchive" always;
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    add_header Cache-Control "no-store" always;
+    add_header Referrer-Policy no-referrer always;
+
+    location = /kaspa/testnet-14/wrpc/json {
+        if ($request_method != GET) { return 405; }
+        if ($http_upgrade !~* "^websocket$") { return 403; }
+        if ($http_origin != "https://test-wallet.covex.studio") { return 403; }
+        if ($http_cookie != "") { return 403; }
+        if ($http_sec_websocket_protocol != "") { return 403; }
+        limit_conn covex_test_reader_conn 4;
+        limit_req zone=covex_test_reader_req burst=4 nodelay;
+        limit_conn_status 429;
+        limit_req_status 429;
+        proxy_http_version 1.1;
+        proxy_cache off;
+        proxy_buffering off;
+        proxy_next_upstream off;
+        proxy_pass_request_headers off;
+        proxy_pass_request_body off;
+        proxy_set_header Host test-wallet.covex.studio;
+        proxy_set_header Origin $http_origin;
+        proxy_set_header Connection Upgrade;
+        proxy_set_header Upgrade websocket;
+        proxy_set_header Content-Length "";
+        proxy_set_header Sec-WebSocket-Key $http_sec_websocket_key;
+        proxy_set_header Sec-WebSocket-Version $http_sec_websocket_version;
+        proxy_connect_timeout 1s;
+        proxy_read_timeout 10s;
+        proxy_send_timeout 5s;
+        proxy_pass http://127.0.0.1:18944;
+    }
+
+    location = / { try_files /index.html =404; }
+    location ~ ^/(?:index\.html|connect\.html|wallet\.css|wallet\.mjs|sdk\.mjs|borsh\.mjs|kaspa\.wasm|kaspa-license\.txt|identity\.json)$ {
+        try_files $uri =404;
+    }
+    location / { return 404; }
+}

@@ -3,6 +3,18 @@ import { ensure, network, WalletNotice } from './protocol.mjs'
 // Explicit transport only. No SDK resolver defaults, page-supplied host or auto-retry.
 export const RESOLVERS = Object.freeze(['https://eric.kaspa.stream', 'https://john.kaspa.red'])
 export const OPERATOR = 'wss://test-wallet.covex.studio/kaspa/testnet-14/wrpc/json'
+export function sourceOptions(id, operatorEnabled) {
+  network(id)
+  const options = RESOLVERS.map(source => ({ label: new URL(source).hostname, source }))
+  if (operatorEnabled === true && id === 'testnet-14') {
+    options.push({ label: 'Covex · Testnet 14 · Read-only', source: OPERATOR })
+  }
+  return options
+}
+
+export function canReviewPayment(id, source) {
+  return (id === 'testnet-10' || id === 'testnet-14') && RESOLVERS.includes(source)
+}
 const allowedHost = /^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.kaspa\.(?:stream|red|green|blue)$/
 const TIMEOUT = 10000
 const MAX_BYTES = 2 * 1024 * 1024
@@ -126,20 +138,23 @@ export function jsonCallData(data, request) {
 }
 
 async function operator(networkId, signal) {
+  const unavailable = 'The read-only source could not confirm Testnet 14 availability. Check the node before trying again.'
   ensure(networkId === 'testnet-14', wrong)
   const socket = new WebSocket(OPERATOR)
   let id = 0
   try {
     await deadline(new Promise((resolve, reject) => {
       socket.onopen = resolve
-      socket.onerror = socket.onclose = () => reject(new WalletNotice(closed))
+      socket.onerror = socket.onclose = () => reject(new WalletNotice(unavailable))
     }), signal)
     return {
       call(method, params = {}) {
         ensure(!signal.aborted && socket.readyState === 1 && socket.url === OPERATOR, closed)
+        ensure(['getServerInfo', 'getBlockDagInfo', 'getUtxosByAddresses'].includes(method),
+          'The Testnet 14 operator is read-only.')
         const request = { id: ++id, method, params }
         return deadline(new Promise((resolve, reject) => {
-          socket.onerror = socket.onclose = () => reject(new WalletNotice(closed))
+          socket.onerror = socket.onclose = () => reject(new WalletNotice(unavailable))
           socket.onmessage = event => {
             try { resolve(jsonCallData(event.data, request)) } catch (e) { reject(e) }
           }
@@ -163,7 +178,7 @@ function borshCoin(row) {
 export async function withNode({ sdk, networkId, source, operatorEnabled, signal, pin }, inspect) {
   network(networkId)
   const json = source === OPERATOR
-  ensure(!json || (operatorEnabled === true && networkId === 'testnet-14'), 'This operator route is unavailable.')
+  ensure(!json || (operatorEnabled === true && networkId === 'testnet-14' && pin === undefined), 'This operator route is unavailable.')
   if (!json) resolverUrl(networkId, source)
   const url = json ? OPERATOR : pin ? nodeUrl(pin, networkId) : await resolveNode(networkId, source, signal)
   signal.throwIfAborted()
@@ -171,9 +186,10 @@ export async function withNode({ sdk, networkId, source, operatorEnabled, signal
   try {
     const verify = async () => verifyNode(networkId, await transport.call('getServerInfo'), await transport.call('getBlockDagInfo'))
     let score = await verify()
-    return await inspect({
+    const reader = {
       url,
       networkId,
+      readOnly: json,
       async entries(address) {
         const { entries } = await transport.call('getUtxosByAddresses', { addresses: [address] })
         ensure(Array.isArray(entries) && entries.length <= 2048, 'This account has too many outputs for this wallet.')
@@ -183,10 +199,13 @@ export async function withNode({ sdk, networkId, source, operatorEnabled, signal
         return { entries: json ? entries : sdk.takeBindings(url, entries.map(borshCoin)), score }
       },
       async recheck() { ensure(await verify() >= score, 'The node changed history. Review this payment again.') },
-      submit(signed, asJson) {
+    }
+    if (!json) {
+      reader.submit = signed => {
         signal.throwIfAborted()
-        return transport.call('submitTransaction', { transaction: json ? asJson : signed, allowOrphan: false })
-      },
-    })
+        return transport.call('submitTransaction', { transaction: signed, allowOrphan: false })
+      }
+    }
+    return await inspect(Object.freeze(reader))
   } finally { await transport.close() }
 }

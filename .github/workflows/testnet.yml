@@ -45,3 +45,18 @@ jobs:
           sh wallet/testnet/pack-web.sh "$RUNNER_TEMP/test-wallet-one"
           sh wallet/testnet/pack-web.sh "$RUNNER_TEMP/test-wallet-two"
           cmp "$RUNNER_TEMP/test-wallet-one/covex-test-wallet.tar.gz" "$RUNNER_TEMP/test-wallet-two/covex-test-wallet.tar.gz"
+      - name: Fetch locked dependencies for the optional test reader
+        run: |
+          rustup toolchain install 1.97.1 --profile minimal --component rustfmt,clippy
+          cargo +1.97.1 fetch --locked --manifest-path wallet/testnet/operator/Cargo.toml
+      - name: Verify the read-only operator in an isolated network namespace
+        run: |
+          # Only create the private namespace with privilege. Run the entire
+          # test process as the original CI user, without inherited credentials.
+          sudo -n unshare --net -- /bin/sh -euc '
+            ip link set lo up
+            exec setpriv --reuid="$1" --regid="$2" --init-groups --no-new-privs \
+              env -i HOME="$3" PATH="$4" TMPDIR="$5" CI=1 RAYON_NUM_THREADS=1 \
+                RUSTUP_TOOLCHAIN=1.97.1 CARGO_TARGET_DIR="$5/reader-target" \
+                bash wallet/testnet/operator/check.sh
+          ' -- "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$RUNNER_TEMP"

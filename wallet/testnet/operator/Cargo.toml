@@ -1,0 +1,13 @@
+[package]
+name = "covex-testnet14-read"
+version = "1.0.0"
+edition = "2021"
+publish = false
+license = "MIT"
+
+[dependencies]
+# No wallet, client TLS, general proxy, DNS resolution or outbound API.
+kaspa-addresses = { version = "=2.1.0", default-features = false, features = ["std"] }
+serde = { version = "=1.0.228", features = ["derive"] }
+serde_json = { version = "=1.0.151", features = ["raw_value"] }
+tungstenite = { version = "=0.29.0", default-features = false, features = ["handshake"] }

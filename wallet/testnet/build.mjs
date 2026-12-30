@@ -36,17 +36,33 @@ function restrictedSdk() {
   return { wasm, text: observer + text + '\nfunction unsupportedLoader(){throw new Error("Dynamic loading disabled.")}\n' }
 }
 
-export async function build(target) {
+export function operatorProfile(env = process.env) {
+  const url = 'wss://test-wallet.covex.studio/kaspa/testnet-14/wrpc/json'
+  if (env.COVEX_TEST_OPERATOR_TN14 !== '1' || env.COVEX_TEST_OPERATOR_ROUTE !== url)
+    throw new Error('Operator build requires explicit Testnet 14 consent and the approved read-only endpoint.')
+  const edge = readFileSync(join(here, 'operator/test-wallet.conf.in'))
+  const sha256 = sha(edge)
+  if (sha256 !== '3c8aff7bb90ab94a26b1fc553affd6281ccb36a873a7ae023ddef6c1fe8fc348' ||
+      !edge.includes(' ' + url + '; frame-src') || !edge.includes('location = ' + new URL(url).pathname + ' {'))
+    throw new Error('Operator build requires the reviewed edge and CSP.')
+  return { operatorUrl: url, operatorMode: 'read-only', edgeSha256: sha256 }
+}
+
+export async function build(kind) {
+  const operator = kind === 'operator'
+  const target = operator ? 'web' : kind
   if (!['web', 'extension'].includes(target)) throw new Error('Unsupported target.')
-  if (!['0', '1'].includes(process.env.COVEX_TEST_OPERATOR_TN14 ?? '0')) throw new Error('Invalid TN14 flag.')
-  const operator = process.env.COVEX_TEST_OPERATOR_TN14 === '1'
+  if (!operator && ((process.env.COVEX_TEST_OPERATOR_TN14 ?? '0') !== '0' ||
+      process.env.COVEX_TEST_OPERATOR_ROUTE !== undefined))
+    throw new Error('Use the separate operator build for read-only access.')
+  const profile = operator ? operatorProfile() : {}
   for (const [module, expected] of Object.entries(locks)) {
     if (JSON.parse(readFileSync(join(deps, module, 'package.json'), 'utf8')).version !== expected)
       throw new Error('Use the pinned tooling checkout for ' + module)
   }
   const { rolldown } = await import(require.resolve('rolldown'))
   const sdk = restrictedSdk()
-  const directory = resolve(here, '..', target)
+  const directory = operator ? join(here, 'operator') : resolve(here, '..', target)
   const dist = join(directory, 'dist')
   const temp = mkdtempSync(join(directory, 'dist-test-'))
   const write = (name, value) => writeFileSync(join(temp, name), value)
@@ -54,9 +70,12 @@ export async function build(target) {
     "img-src 'self'; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'; " +
     "connect-src 'self' https://eric.kaspa.stream https://john.kaspa.red " +
     'wss://*.kaspa.green wss://*.kaspa.stream wss://*.kaspa.red wss://*.kaspa.blue' +
-    (operator ? ' wss://test-wallet.covex.studio' : '')
+    (operator ? ' ' + profile.operatorUrl : '')
   async function bundle(name, input, format) {
     const b = await rolldown({ input, platform: 'browser', external: ['./sdk.mjs'],
+      // Keep region labels relative to this repository even when the pinned
+      // dependency directory is linked to a different tooling checkout.
+      cwd: resolve(here, '../..'), resolve: { symlinks: false },
       transform: { define: { TEST_OPERATOR_ENABLED: JSON.stringify(operator), WASM_DIGEST: JSON.stringify(binary) } } })
     try {
       await b.write({ format, file: join(temp, name), minify: false, codeSplitting: false })
@@ -74,7 +93,7 @@ export async function build(target) {
     const html = readFileSync(join(here, 'wallet.html'), 'utf8')
       .replace('<title>', '<meta http-equiv="Content-Security-Policy" content="' + policy + '">\n  <title>')
     write('index.html', html)
-    write('connect.html', html)
+    write('connect.html', operator ? html.replace(/connect-src [^"]+/, "connect-src 'self'") : html)
     await bundle('wallet.mjs', join(source, 'app.mjs'), 'esm')
     if (target === 'extension') {
       const manifest = JSON.parse(readFileSync(join(directory, 'manifest.json'), 'utf8'))
@@ -89,7 +108,7 @@ export async function build(target) {
     if (target === 'extension') paths.push('manifest.json', 'background.js', 'content.js', 'inject.js',
       ...[16, 32, 48, 128].map(s => 'icons/icon-' + s + '.png'))
     write('identity.json', JSON.stringify({ schema: 'covex.test-wallet.release.v1', target,
-      networks: ['testnet-10', 'testnet-14'], operator, sdk: '0.15.2',
+      networks: ['testnet-10', 'testnet-14'], operator, ...profile, sdk: '0.15.2',
       sha256: Object.fromEntries(paths.map(name => [name, sha(readFileSync(join(temp, name)))])) }, null, 2) + '\n')
     if (existsSync(dist)) rmSync(dist, { recursive: true })
     renameSync(temp, dist)

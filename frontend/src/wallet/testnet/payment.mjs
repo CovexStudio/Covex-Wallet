@@ -1,7 +1,7 @@
 import { schnorr } from '@noble/curves/secp256k1'
 import { sendFeeSompi, quoteWalletFee, enforceWalletFee, P2PK_SIGSCRIPT_BYTES } from '../core/feeMass.js'
 import { ensure, network, WalletNotice } from './protocol.mjs'
-import { uint } from './transport.mjs'
+import { OPERATOR, uint } from './transport.mjs'
 
 const MAX = 2100000000000000000n
 const MAX_INPUTS = 24
@@ -105,6 +105,7 @@ export function asWire(review, raw, signed) {
 }
 
 export function prepare(sdk, balance, destination, amount) {
+  ensure(balance.url !== OPERATOR, 'The Testnet 14 operator is read-only.')
   const { networkId, address, url, coins } = balance
   const to = publicScript(sdk, networkId, destination)
   const changeScript = publicScript(sdk, networkId, address)
@@ -146,6 +147,8 @@ export function checkReview(original, candidate, start, now = Date.now()) {
 
 // This function lives in the trusted wallet only. Site requests cannot invoke it.
 export async function sendReviewed({ sdk, node, review, started, useKey, guard, reserve }) {
+  ensure(!node.readOnly && node.url !== OPERATOR && review.url !== OPERATOR,
+    'The Testnet 14 operator is read-only.')
   guard()
   const fresh = await readBalance(sdk, node, review.networkId, review.from)
   const { transaction, review: candidate } = prepare(sdk, fresh, review.destination, review.amount)

@@ -1,5 +1,6 @@
 node_modules/
 dist/
+/wallet/testnet/operator/target/
 .env
 .env.*
 *.pem
